@@ -1,0 +1,73 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.token.email.lower()));
+    }
+
+    function validProofForAttendance(dateKey, memberKey, proofId) {
+      return existsAfter(/databases/$(database)/documents/checkInProofs/$(proofId))
+        && getAfter(/databases/$(database)/documents/checkInProofs/$(proofId)).data.date == dateKey
+        && getAfter(/databases/$(database)/documents/checkInProofs/$(proofId)).data.memberKey == memberKey;
+    }
+
+    // Registered admins allowlist (doc ID = lowercase email)
+    match /admins/{emailLower} {
+      allow read: if isSignedIn() && request.auth.token.email.lower() == emailLower;
+      allow write: if isAdmin();
+    }
+
+    // Team roster
+    match /members/{memberId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Daily QR & 6-digit PIN codes — readable/writable ONLY by registered admins
+    match /dailyCodes/{dateKey} {
+      allow read, write: if isAdmin();
+    }
+
+    // Ephemeral verification proofs checked atomically against today's dailyCodes/{date}
+    match /checkInProofs/{proofId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() || (
+        request.resource.data.keys().hasAll(['date', 'memberKey', 'method', 'code', 'createdAt']) &&
+        exists(/databases/$(database)/documents/dailyCodes/$(request.resource.data.date)) &&
+        (
+          (request.resource.data.method == 'PIN' &&
+            get(/databases/$(database)/documents/dailyCodes/$(request.resource.data.date)).data.pin == request.resource.data.code) ||
+          (request.resource.data.method == 'QR' &&
+            get(/databases/$(database)/documents/dailyCodes/$(request.resource.data.date)).data.qrToken == request.resource.data.code)
+        )
+      );
+      allow update, delete: if isAdmin();
+    }
+
+    // Daily attendance records (doc ID = {dateKey}_{memberKey})
+    match /attendance/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() || (
+        request.resource.data.keys().hasAll(['date', 'memberKey', 'memberName', 'status', 'proofId']) &&
+        docId == request.resource.data.date + '_' + request.resource.data.memberKey &&
+        validProofForAttendance(
+          request.resource.data.date,
+          request.resource.data.memberKey,
+          request.resource.data.proofId
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Absence notices
+    match /absences/{absenceId} {
+      allow read, create, delete: if true;
+      allow update: if isAdmin();
+    }
+  }
+}

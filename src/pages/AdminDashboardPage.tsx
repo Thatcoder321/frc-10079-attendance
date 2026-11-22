@@ -1,0 +1,694 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import QRCode from 'qrcode';
+import { KioskDialog } from '../components/KioskDialog';
+import { RosterDialog } from '../components/RosterDialog';
+import { StatusBadge } from '../components/StatusBadge';
+import { useAuth } from '../context/AuthContext';
+import {
+  adminCheckOutMember,
+  ensureDailyCode,
+  formatMethodLabel,
+  rotateDailyCode,
+  signOutAdmin,
+  subscribeAbsences,
+  subscribeAttendanceForDate,
+  subscribeDailyCode,
+  subscribeMembers,
+} from '../lib/attendanceService';
+import {
+  formatDisplayDate,
+  formatDuration,
+  formatShortDate,
+  formatSpacedPin,
+  formatTime,
+  getTimeUntilMidnight,
+  useCurrentDateKey,
+} from '../lib/dateUtils';
+import type {
+  AbsenceRecord,
+  AttendanceRecord,
+  AttendanceStatus,
+  DailyCode,
+  TeamMember,
+} from '../types/attendance';
+
+type FilterStatus = 'all' | 'in' | 'left' | 'absent';
+
+interface MergedLogRow {
+  id: string;
+  memberKey: string;
+  memberName: string;
+  subteam: string;
+  status: AttendanceStatus;
+  enteredAt: number | null;
+  leftAt: number | null;
+  methodText: string;
+  rawRecord: AttendanceRecord | null;
+}
+
+export function AdminDashboardPage() {
+  const { admin, loading } = useAuth();
+  const navigate = useNavigate();
+  const todayKey = useCurrentDateKey();
+
+  const [selectedDate, setSelectedDate] = useState(todayKey);
+  const [dailyCode, setDailyCode] = useState<DailyCode | null>(null);
+  const [qrSvg, setQrSvg] = useState<string>('');
+  const [rotating, setRotating] = useState(false);
+
+  const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
+  const [members, setMembers] = useState<TeamMember[]>([]);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<FilterStatus>('all');
+  const [kioskOpen, setKioskOpen] = useState(false);
+  const [rosterOpen, setRosterOpen] = useState(false);
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [countdown, setCountdown] = useState(() => getTimeUntilMidnight());
+
+  useEffect(() => {
+    if (!loading && !admin) {
+      navigate('/admin/signin', { replace: true });
+    }
+  }, [admin, loading, navigate]);
+
+  // Keep selectedDate synced if midnight passes while viewing Today
+  useEffect(() => {
+    setSelectedDate(todayKey);
+  }, [todayKey]);
+
+  // Auto-generate today's QR & 6-digit PIN if not created yet for today
+  useEffect(() => {
+    if (!admin) return;
+    ensureDailyCode(todayKey, admin.email).catch(() => {});
+    const unsubCode = subscribeDailyCode(todayKey, setDailyCode);
+    return unsubCode;
+  }, [admin, todayKey]);
+
+  // Build crisp black-on-white scannable QR SVG
+  useEffect(() => {
+    if (!dailyCode?.qrToken) {
+      setQrSvg('');
+      return;
+    }
+    const payload = `${window.location.origin}/?qr=${encodeURIComponent(dailyCode.qrToken)}`;
+    QRCode.toString(payload, {
+      type: 'svg',
+      margin: 1,
+      color: { dark: '#0A0A0A', light: '#FFFFFF' },
+    })
+      .then(setQrSvg)
+      .catch(() => setQrSvg(''));
+  }, [dailyCode?.qrToken]);
+
+  useEffect(() => {
+    if (!admin) return;
+    const unsubAtt = subscribeAttendanceForDate(selectedDate, setRecords);
+    const unsubAbs = subscribeAbsences(setAbsences);
+    const unsubMem = subscribeMembers(setMembers);
+    return () => {
+      unsubAtt();
+      unsubAbs();
+      unsubMem();
+    };
+  }, [admin, selectedDate]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+      setCountdown(getTimeUntilMidnight());
+    }, 30000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const mergedRows = useMemo<MergedLogRow[]>(() => {
+    const map = new Map<string, MergedLogRow>();
+
+    for (const r of records) {
+      map.set(r.memberKey, {
+        id: r.id,
+        memberKey: r.memberKey,
+        memberName: r.memberName,
+        subteam: r.subteam,
+        status: r.status,
+        enteredAt: r.enteredAt,
+        leftAt: r.leftAt,
+        methodText: formatMethodLabel(r.method),
+        rawRecord: r,
+      });
+    }
+
+    for (const a of absences) {
+      if (a.date !== selectedDate) continue;
+      if (!map.has(a.memberKey)) {
+        map.set(a.memberKey, {
+          id: a.id,
+          memberKey: a.memberKey,
+          memberName: a.memberName,
+          subteam: a.subteam,
+          status: 'absent',
+          enteredAt: null,
+          leftAt: null,
+          methodText: a.note ? `Absence (${a.reason}: ${a.note})` : `Absence (${a.reason})`,
+          rawRecord: null,
+        });
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => a.memberName.localeCompare(b.memberName));
+  }, [absences, records, selectedDate]);
+
+  const stats = useMemo(() => {
+    let inBuilding = 0;
+    let checkedOut = 0;
+    let absent = 0;
+    for (const row of mergedRows) {
+      if (row.status === 'in') inBuilding++;
+      else if (row.status === 'left') checkedOut++;
+      else if (row.status === 'absent') absent++;
+    }
+    const total = Math.max(1, mergedRows.length, members.length);
+    return {
+      inBuilding,
+      checkedOut,
+      absent,
+      totalAccounted: mergedRows.length,
+      inPct: Math.min(100, Math.round((inBuilding / total) * 100)),
+      leftPct: Math.min(100, Math.round((checkedOut / total) * 100)),
+      absentPct: Math.min(100, Math.round((absent / total) * 100)),
+    };
+  }, [members.length, mergedRows]);
+
+  const visibleRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return mergedRows.filter((row) => {
+      const statusOk = statusFilter === 'all' || row.status === statusFilter;
+      const searchOk =
+        !q ||
+        row.memberName.toLowerCase().includes(q) ||
+        row.subteam.toLowerCase().includes(q) ||
+        row.methodText.toLowerCase().includes(q);
+      return statusOk && searchOk;
+    });
+  }, [mergedRows, searchQuery, statusFilter]);
+
+  const handleRotateCode = async () => {
+    if (!admin) return;
+    setRotating(true);
+    try {
+      await rotateDailyCode(todayKey, admin.email);
+    } finally {
+      setRotating(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    const escapeCsv = (val: string) => `"${val.replace(/"/g, '""')}"`;
+    const headers = [
+      'Date',
+      'Member Name',
+      'Subteam',
+      'Status',
+      'Entered Building',
+      'Left Building',
+      'Total Time',
+      'Method / Note',
+    ];
+
+    const lines = [
+      headers.map(escapeCsv).join(','),
+      ...visibleRows.map((row) =>
+        [
+          selectedDate,
+          row.memberName,
+          row.subteam,
+          row.status === 'in' ? 'In Building' : row.status === 'left' ? 'Left' : 'Absent',
+          formatTime(row.enteredAt),
+          formatTime(row.leftAt),
+          formatDuration(row.enteredAt, row.leftAt, nowMs),
+          row.methodText,
+        ]
+          .map(escapeCsv)
+          .join(',')
+      ),
+    ];
+
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `frc-10079-attendance-${selectedDate}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSignOut = async () => {
+    await signOutAdmin();
+    navigate('/admin/signin', { replace: true });
+  };
+
+  if (loading || !admin) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-surface-canvas">
+        <p className="font-body text-body-md text-on-surface-variant">Verifying admin access...</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-surface-canvas">
+      {/* Top Navigation Bar (64px, pure white, 1px bottom border) */}
+      <header className="sticky top-0 z-30 bg-surface border-b border-outline">
+        <div className="max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg h-nav-height flex items-center justify-between gap-gutter-sm sm:gap-gutter-md">
+          {/* Left: Team 10079 Logo + Admin Console */}
+          <div className="flex items-center gap-gutter-sm shrink-0">
+            <Link
+              to="/"
+              className="flex items-center gap-gutter-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+            >
+              <img
+                src="/logo.svg"
+                alt="FRC Team 10079 Logo"
+                className="w-9 h-9 rounded object-contain border border-outline bg-surface shrink-0"
+              />
+              <span className="font-title text-title-md text-on-surface">Admin Console</span>
+            </Link>
+            <Link
+              to="/"
+              className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-canvas border border-outline text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change"
+            >
+              <span>Member View</span>
+            </Link>
+          </div>
+
+          {/* Right: Date Picker, Kiosk Fullscreen, Admin Chip + Sign Out */}
+          <div className="flex items-center gap-gutter-sm sm:gap-gutter-md">
+            <label className="hidden md:flex items-center gap-gutter-xs px-3 py-1.5 rounded-full bg-surface border border-outline text-on-surface cursor-pointer hover:border-outline-strong">
+              <span className="material-symbols-outlined text-[18px] text-on-surface-variant" aria-hidden="true">
+                calendar_today
+              </span>
+              <span className="font-label text-label-md whitespace-nowrap">
+                {formatShortDate(selectedDate)}
+              </span>
+              <input
+                type="date"
+                aria-label="Filter log by date"
+                value={selectedDate}
+                onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
+                className="sr-only"
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={() => setKioskOpen(true)}
+              className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                fullscreen
+              </span>
+              <span className="font-label text-label-md whitespace-nowrap">Kiosk Fullscreen</span>
+            </button>
+
+            <div className="flex items-center gap-gutter-sm pl-gutter-sm border-l border-outline">
+              <div className="hidden sm:flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-surface-canvas border border-outline">
+                <span className="material-symbols-outlined text-[16px] text-on-surface-variant" aria-hidden="true">
+                  person
+                </span>
+                <span className="font-label text-label-sm text-on-surface whitespace-nowrap">
+                  {admin.displayName}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="inline-flex items-center px-gutter-xs py-1 text-on-surface-variant hover:text-on-surface font-label text-label-md whitespace-nowrap transition-colors duration-state-change"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Dashboard Workspace */}
+      <main className="flex-1 w-full max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg py-gutter-lg flex flex-col gap-gutter-lg">
+        {/* Top 2-Column Layout */}
+        <section
+          aria-label="Daily Check-In Code and Attendance Summary"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-md items-stretch"
+        >
+          {/* Left Card: Today's Check-In Code (7 cols) */}
+          <article className="lg:col-span-7 bg-surface border border-outline rounded-lg p-gutter-md sm:p-gutter-lg flex flex-col justify-between gap-gutter-md">
+            <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <div className="flex flex-col gap-gutter-xs">
+                <h1 className="font-title text-title-lg text-on-surface">Today’s Check-In Code</h1>
+                <p className="font-body text-body-sm text-on-surface-variant">
+                  Display at the shop entrance for in-person member verification.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-surface-canvas border border-outline text-on-surface-variant">
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  schedule
+                </span>
+                <span className="font-label text-label-sm">
+                  Resets at 12:00 AM ({countdown})
+                </span>
+              </span>
+            </header>
+
+            {/* QR Code + Large Spaced Monospace 6-Digit PIN */}
+            <div className="flex flex-col sm:flex-row items-center gap-gutter-lg py-gutter-xs">
+              <div
+                className="w-36 h-36 p-3 bg-surface border border-outline rounded-md flex items-center justify-center shrink-0 [&>svg]:w-full [&>svg]:h-full"
+                aria-label="Shop check-in QR code"
+                dangerouslySetInnerHTML={
+                  qrSvg
+                    ? { __html: qrSvg }
+                    : { __html: '<span style="font-size:12px;color:#52525B">Loading QR...</span>' }
+                }
+              />
+
+              <div className="flex-1 w-full bg-primary-container rounded-md p-gutter-lg flex flex-col items-center sm:items-start justify-center gap-gutter-xs">
+                <span className="font-label text-label-sm text-on-primary-container uppercase tracking-wider">
+                  Daily Shop PIN
+                </span>
+                <div className="font-mono text-headline-lg tabular-nums text-on-surface tracking-widest">
+                  {dailyCode ? formatSpacedPin(dailyCode.pin) : '--- ---'}
+                </div>
+                <span className="font-body text-body-sm text-on-surface-variant">
+                  Valid for {formatDisplayDate(todayKey)} Build Meeting
+                </span>
+              </div>
+            </div>
+
+            <footer className="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-outline">
+              <button
+                type="button"
+                onClick={() => setKioskOpen(true)}
+                className="inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-2.5 rounded-full bg-secondary text-on-secondary hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-strong focus-visible:ring-offset-2 transition-opacity duration-state-change ease-state-change"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  tv
+                </span>
+                <span className="font-label text-label-md">Display Fullscreen</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={rotating}
+                onClick={handleRotateCode}
+                className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2 rounded-full text-on-primary-container hover:bg-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change disabled:opacity-50"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  refresh
+                </span>
+                <span className="font-label text-label-md">
+                  {rotating ? 'Rotating...' : 'Rotate Code'}
+                </span>
+              </button>
+            </footer>
+          </article>
+
+          {/* Right Summary Stat Tiles (5 cols) */}
+          <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-gutter-md">
+            <article className="bg-surface border border-outline rounded-lg p-gutter-md flex flex-col justify-between gap-gutter-sm">
+              <div className="flex items-center justify-between gap-gutter-sm">
+                <span className="font-label text-label-md text-on-surface-variant">
+                  Currently In Building
+                </span>
+                <span className="font-mono text-headline-lg tabular-nums text-on-surface">
+                  {stats.inBuilding}
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-surface-canvas overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-primary transition-all duration-surface-enter"
+                  style={{ width: `${stats.inPct}%` }}
+                />
+              </div>
+            </article>
+
+            <article className="bg-surface border border-outline rounded-lg p-gutter-md flex flex-col justify-between gap-gutter-sm">
+              <div className="flex items-center justify-between gap-gutter-sm">
+                <span className="font-label text-label-md text-on-surface-variant">
+                  Checked Out Today
+                </span>
+                <span className="font-mono text-headline-lg tabular-nums text-on-surface">
+                  {stats.checkedOut}
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-surface-canvas overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-secondary transition-all duration-surface-enter"
+                  style={{ width: `${stats.leftPct}%` }}
+                />
+              </div>
+            </article>
+
+            <article className="bg-surface border border-outline rounded-lg p-gutter-md flex flex-col justify-between gap-gutter-sm">
+              <div className="flex items-center justify-between gap-gutter-sm">
+                <span className="font-label text-label-md text-on-surface-variant">
+                  Reported Absences
+                </span>
+                <span className="font-mono text-headline-lg tabular-nums text-on-surface">
+                  {stats.absent}
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-surface-canvas overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-outline transition-all duration-surface-enter"
+                  style={{ width: `${stats.absentPct}%` }}
+                />
+              </div>
+            </article>
+          </div>
+        </section>
+
+        {/* Full-Width Clean Data Table: Attendance Log */}
+        <section
+          aria-labelledby="attendance-log-heading"
+          className="bg-surface border border-outline rounded-lg overflow-hidden flex flex-col"
+        >
+          {/* Table Toolbar */}
+          <div className="p-gutter-md sm:p-gutter-lg border-b border-outline flex flex-col xl:flex-row xl:items-center xl:justify-between gap-gutter-md">
+            <div className="flex flex-col gap-gutter-xs">
+              <div className="flex flex-wrap items-center gap-gutter-sm">
+                <h2 id="attendance-log-heading" className="font-title text-title-lg text-on-surface">
+                  Attendance Log · {formatShortDate(selectedDate)}
+                </h2>
+                <input
+                  type="date"
+                  aria-label="Select attendance log date"
+                  value={selectedDate}
+                  onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
+                  className="md:hidden px-2.5 py-1 rounded bg-surface border border-outline font-mono text-mono-sm text-on-surface"
+                />
+              </div>
+              <p className="font-body text-body-sm text-on-surface-variant">
+                {stats.totalAccounted} team {stats.totalAccounted === 1 ? 'member' : 'members'}{' '}
+                accounted for in this session
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-gutter-sm">
+              <search className="relative flex items-center w-full sm:w-56">
+                <span
+                  className="material-symbols-outlined text-[18px] text-on-surface-variant absolute left-3 pointer-events-none"
+                  aria-hidden="true"
+                >
+                  search
+                </span>
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search member or subteam..."
+                  aria-label="Search attendance log"
+                  className="w-full pl-9 pr-3 py-2 rounded-full bg-surface border border-outline text-body-sm text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change"
+                />
+              </search>
+
+              {/* Monochrome / Blue Filter Pills */}
+              <div className="flex flex-wrap items-center gap-gutter-xs" role="group" aria-label="Filter by status">
+                {(
+                  [
+                    { key: 'all', label: 'All' },
+                    { key: 'in', label: 'In Building' },
+                    { key: 'left', label: 'Left' },
+                    { key: 'absent', label: 'Absent' },
+                  ] as const
+                ).map((item) => {
+                  const active = statusFilter === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setStatusFilter(item.key)}
+                      className={
+                        active
+                          ? 'px-3 py-1.5 rounded-full bg-primary text-on-primary transition-colors duration-state-change'
+                          : 'px-3 py-1.5 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong transition-colors duration-state-change'
+                      }
+                    >
+                      <span className="font-label text-label-sm">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setRosterOpen(true)}
+                className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong hover:bg-surface-hover font-label text-label-md whitespace-nowrap transition-colors duration-state-change"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  group
+                </span>
+                <span>Manage Roster</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  download
+                </span>
+                <span className="font-label text-label-md whitespace-nowrap">Export CSV</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Responsive Table Container */}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-outline bg-surface-canvas">
+                  <th scope="col" className="py-3 px-gutter-md sm:px-gutter-lg">
+                    <span className="font-label text-label-sm text-on-surface-variant">Member Name</span>
+                  </th>
+                  <th scope="col" className="py-3 px-gutter-md">
+                    <span className="font-label text-label-sm text-on-surface-variant">Subteam</span>
+                  </th>
+                  <th scope="col" className="py-3 px-gutter-md">
+                    <span className="font-label text-label-sm text-on-surface-variant">Status</span>
+                  </th>
+                  <th scope="col" className="py-3 px-gutter-md">
+                    <span className="font-label text-label-sm text-on-surface-variant">Entered Building</span>
+                  </th>
+                  <th scope="col" className="py-3 px-gutter-md">
+                    <span className="font-label text-label-sm text-on-surface-variant">Left Building</span>
+                  </th>
+                  <th scope="col" className="py-3 px-gutter-md">
+                    <span className="font-label text-label-sm text-on-surface-variant">Total Time</span>
+                  </th>
+                  <th scope="col" className="py-3 px-gutter-md sm:px-gutter-lg">
+                    <span className="font-label text-label-sm text-on-surface-variant">Method</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-outline">
+                {visibleRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-gutter-xl px-gutter-lg text-center">
+                      <p className="font-body text-body-md text-on-surface-variant">
+                        No attendance entries match this filter for {formatShortDate(selectedDate)}.
+                      </p>
+                    </td>
+                  </tr>
+                ) : (
+                  visibleRows.map((row) => (
+                    <tr
+                      key={row.id}
+                      className="hover:bg-surface-canvas transition-colors duration-state-change"
+                    >
+                      <td className="py-3.5 px-gutter-md sm:px-gutter-lg">
+                        <span className="font-body text-body-md text-on-surface font-medium">
+                          {row.memberName}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-gutter-md">
+                        <span className="font-body text-body-sm text-on-surface-variant">
+                          {row.subteam}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-gutter-md">
+                        <StatusBadge status={row.status} compact />
+                      </td>
+                      <td className="py-3.5 px-gutter-md">
+                        <span
+                          className={`font-mono text-mono-md tabular-nums ${
+                            row.enteredAt ? 'text-on-surface' : 'text-on-surface-variant'
+                          }`}
+                        >
+                          {formatTime(row.enteredAt)}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-gutter-md">
+                        <span
+                          className={`font-mono text-mono-md tabular-nums ${
+                            row.leftAt ? 'text-on-surface' : 'text-on-surface-variant'
+                          }`}
+                        >
+                          {formatTime(row.leftAt)}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-gutter-md">
+                        <span
+                          className={`font-mono text-mono-md tabular-nums ${
+                            row.status === 'in'
+                              ? 'text-on-primary-container'
+                              : row.status === 'left'
+                                ? 'text-on-surface'
+                                : 'text-on-surface-variant'
+                          }`}
+                        >
+                          {formatDuration(row.enteredAt, row.leftAt, nowMs)}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-gutter-md sm:px-gutter-lg">
+                        <div className="flex items-center justify-between gap-gutter-sm">
+                          <span className="font-body text-body-sm text-on-surface-variant">
+                            {row.methodText}
+                          </span>
+                          {row.status === 'in' && row.rawRecord && (
+                            <button
+                              type="button"
+                              onClick={() => adminCheckOutMember(selectedDate, row.rawRecord!)}
+                              className="px-2.5 py-1 rounded-full border border-outline hover:border-outline-strong text-on-surface font-label text-label-sm transition-colors duration-state-change shrink-0"
+                            >
+                              Mark Left
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+
+      <KioskDialog
+        open={kioskOpen}
+        onClose={() => setKioskOpen(false)}
+        dailyCode={dailyCode}
+        qrSvg={qrSvg}
+        dateKey={todayKey}
+        onRotate={handleRotateCode}
+        rotating={rotating}
+      />
+
+      <RosterDialog open={rosterOpen} onClose={() => setRosterOpen(false)} members={members} />
+    </div>
+  );
+}

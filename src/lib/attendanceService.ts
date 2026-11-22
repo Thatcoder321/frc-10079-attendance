@@ -1,0 +1,823 @@
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  orderBy,
+  query,
+  setDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  generateQrToken,
+  generateSixDigitPin,
+  getLocalDateKey,
+  getNextMeetingDateKey,
+  slugifyMemberKey,
+} from './dateUtils';
+import { auth, db, googleProvider, isFirebaseConfigured } from './firebase';
+import type {
+  AbsenceRecord,
+  AdminUser,
+  AttendanceRecord,
+  DailyCode,
+  TeamMember,
+  VerificationMethod,
+} from '../types/attendance';
+
+// ============================================================================
+// Local Demo Mode Storage & Event Bus (used when Firebase .env is not set)
+// ============================================================================
+const DEMO_STORAGE_KEY = 'frc10079_attendance_demo_v1';
+const DEMO_EVENT = 'frc10079:demo-update';
+const VERIFIED_SESSION_KEY = 'frc10079_verified_session_v1';
+
+interface DemoStore {
+  members: TeamMember[];
+  dailyCodes: Record<string, DailyCode>;
+  attendance: Record<string, AttendanceRecord>; // key: `${date}_${memberKey}`
+  absences: AbsenceRecord[];
+  demoAdmin: AdminUser | null;
+}
+
+function createSeedDemoStore(): DemoStore {
+  const today = getLocalDateKey();
+  const nextMeeting = getNextMeetingDateKey();
+  const now = Date.now();
+  const hourAgo = now - 75 * 60 * 1000;
+  const ninetyMinAgo = now - 90 * 60 * 1000;
+  const twoHoursAgo = now - 120 * 60 * 1000;
+
+  const members: TeamMember[] = [
+    { id: 'bob-stone', name: 'Bob Stone', subteam: 'Mechanical', createdAt: now - 86400000 },
+    { id: 'lucas-patel', name: 'Lucas Patel', subteam: 'Controls & Java', createdAt: now - 86400000 },
+    { id: 'jordan-rivera', name: 'Jordan Rivera', subteam: 'CAD & Prototyping', createdAt: now - 86400000 },
+    { id: 'avery-kim', name: 'Avery Kim', subteam: 'Electrical', createdAt: now - 86400000 },
+    { id: 'noah-williams', name: 'Noah Williams', subteam: 'Drive Team', createdAt: now - 86400000 },
+    { id: 'sofia-alvarez', name: 'Sofia Alvarez', subteam: 'Strategy & Scouting', createdAt: now - 86400000 },
+  ];
+
+  const dailyCodes: Record<string, DailyCode> = {
+    [today]: {
+      date: today,
+      pin: generateSixDigitPin(),
+      qrToken: generateQrToken(),
+      createdAt: now,
+      rotatedAt: now,
+      rotatedBy: 'System (Daily Reset)',
+    },
+  };
+
+  const attendance: Record<string, AttendanceRecord> = {
+    [`${today}_bob-stone`]: {
+      id: `${today}_bob-stone`,
+      date: today,
+      memberKey: 'bob-stone',
+      memberName: 'Bob Stone',
+      subteam: 'Mechanical',
+      status: 'in',
+      enteredAt: hourAgo,
+      leftAt: null,
+      method: 'QR',
+      updatedAt: hourAgo,
+    },
+    [`${today}_lucas-patel`]: {
+      id: `${today}_lucas-patel`,
+      date: today,
+      memberKey: 'lucas-patel',
+      memberName: 'Lucas Patel',
+      subteam: 'Controls & Java',
+      status: 'in',
+      enteredAt: ninetyMinAgo,
+      leftAt: null,
+      method: 'PIN',
+      updatedAt: ninetyMinAgo,
+    },
+    [`${today}_jordan-rivera`]: {
+      id: `${today}_jordan-rivera`,
+      date: today,
+      memberKey: 'jordan-rivera',
+      memberName: 'Jordan Rivera',
+      subteam: 'CAD & Prototyping',
+      status: 'left',
+      enteredAt: twoHoursAgo,
+      leftAt: now - 25 * 60 * 1000,
+      method: 'QR',
+      updatedAt: now - 25 * 60 * 1000,
+    },
+  };
+
+  const absences: AbsenceRecord[] = [
+    {
+      id: 'seed-abs-1',
+      date: today,
+      memberKey: 'noah-williams',
+      memberName: 'Noah Williams',
+      subteam: 'Drive Team',
+      reason: 'Academics / Exam',
+      note: 'AP Physics lab after school',
+      createdAt: now - 3600000,
+    },
+    {
+      id: 'seed-abs-2',
+      date: nextMeeting,
+      memberKey: 'bob-stone',
+      memberName: 'Bob Stone',
+      subteam: 'Mechanical',
+      reason: 'Family',
+      note: 'Family dinner out of town',
+      createdAt: now - 1800000,
+    },
+  ];
+
+  return {
+    members,
+    dailyCodes,
+    attendance,
+    absences,
+    demoAdmin: null,
+  };
+}
+
+function readDemoStore(): DemoStore {
+  try {
+    const raw = localStorage.getItem(DEMO_STORAGE_KEY);
+    if (!raw) {
+      const seed = createSeedDemoStore();
+      localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(seed));
+      return seed;
+    }
+    return JSON.parse(raw) as DemoStore;
+  } catch {
+    return createSeedDemoStore();
+  }
+}
+
+function writeDemoStore(store: DemoStore): void {
+  localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(store));
+  window.dispatchEvent(new CustomEvent(DEMO_EVENT));
+}
+
+function subscribeDemo(listener: () => void): () => void {
+  const onLocal = () => listener();
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === DEMO_STORAGE_KEY) listener();
+  };
+  window.addEventListener(DEMO_EVENT, onLocal);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    window.removeEventListener(DEMO_EVENT, onLocal);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+// ============================================================================
+// Device Verification Cache (lets checked-in members check out smoothly)
+// ============================================================================
+interface VerifiedSession {
+  date: string;
+  method: 'QR' | 'PIN';
+  code: string;
+}
+
+export function getCachedVerification(dateKey: string): VerifiedSession | null {
+  try {
+    const raw = sessionStorage.getItem(VERIFIED_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as VerifiedSession;
+    return parsed.date === dateKey ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function cacheVerification(session: VerifiedSession): void {
+  try {
+    sessionStorage.setItem(VERIFIED_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+// ============================================================================
+// Auth Helpers
+// ============================================================================
+async function verifyFirebaseAdmin(user: User): Promise<AdminUser> {
+  if (!db || !user.email) {
+    throw new Error('Signed-in account does not have an email address.');
+  }
+  const emailLower = user.email.trim().toLowerCase();
+  const adminSnap = await getDoc(doc(db, 'admins', emailLower));
+  if (!adminSnap.exists()) {
+    if (auth) await signOut(auth);
+    throw new Error(
+      `Access denied: ${user.email} is not registered in the admins collection.`
+    );
+  }
+  const data = adminSnap.data();
+  return {
+    uid: user.uid,
+    email: user.email,
+    displayName:
+      (typeof data.displayName === 'string' && data.displayName) ||
+      user.displayName ||
+      user.email.split('@')[0],
+    isDemo: false,
+  };
+}
+
+export function subscribeAuth(cb: (admin: AdminUser | null, loading: boolean) => void): () => void {
+  if (!isFirebaseConfigured || !auth) {
+    const emit = () => cb(readDemoStore().demoAdmin, false);
+    emit();
+    return subscribeDemo(emit);
+  }
+
+  return onAuthStateChanged(auth, async (user) => {
+    if (!user) {
+      cb(null, false);
+      return;
+    }
+    try {
+      const verified = await verifyFirebaseAdmin(user);
+      cb(verified, false);
+    } catch {
+      cb(null, false);
+    }
+  });
+}
+
+export async function signInWithEmail(email: string, password: string): Promise<AdminUser> {
+  if (!isFirebaseConfigured || !auth) {
+    const store = readDemoStore();
+    const admin: AdminUser = {
+      uid: 'demo-admin',
+      email: email.trim() || 'mentor@team10079.org',
+      displayName: (email.split('@')[0] || 'Coach Rivera').replace(/[._-]+/g, ' '),
+      isDemo: true,
+    };
+    store.demoAdmin = admin;
+    writeDemoStore(store);
+    return admin;
+  }
+
+  const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+  return verifyFirebaseAdmin(cred.user);
+}
+
+export async function signInWithGoogle(): Promise<AdminUser> {
+  if (!isFirebaseConfigured || !auth || !googleProvider) {
+    const store = readDemoStore();
+    const admin: AdminUser = {
+      uid: 'demo-google-admin',
+      email: 'coach@team10079.org',
+      displayName: 'Coach Rivera',
+      isDemo: true,
+    };
+    store.demoAdmin = admin;
+    writeDemoStore(store);
+    return admin;
+  }
+
+  const cred = await signInWithPopup(auth, googleProvider);
+  return verifyFirebaseAdmin(cred.user);
+}
+
+export async function signInDemoAdmin(): Promise<AdminUser> {
+  const store = readDemoStore();
+  const admin: AdminUser = {
+    uid: 'demo-admin',
+    email: 'mentor@team10079.org',
+    displayName: 'Coach Rivera',
+    isDemo: true,
+  };
+  store.demoAdmin = admin;
+  writeDemoStore(store);
+  return admin;
+}
+
+export async function signOutAdmin(): Promise<void> {
+  if (!isFirebaseConfigured || !auth) {
+    const store = readDemoStore();
+    store.demoAdmin = null;
+    writeDemoStore(store);
+    return;
+  }
+  await signOut(auth);
+}
+
+// ============================================================================
+// Daily QR & 6-Digit PIN (Auto-resets every day)
+// ============================================================================
+export async function ensureDailyCode(dateKey: string, adminEmail: string): Promise<DailyCode> {
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    if (store.dailyCodes[dateKey]) {
+      return store.dailyCodes[dateKey];
+    }
+    const now = Date.now();
+    const created: DailyCode = {
+      date: dateKey,
+      pin: generateSixDigitPin(),
+      qrToken: generateQrToken(),
+      createdAt: now,
+      rotatedAt: now,
+      rotatedBy: adminEmail,
+    };
+    store.dailyCodes[dateKey] = created;
+    writeDemoStore(store);
+    return created;
+  }
+
+  const ref = doc(db, 'dailyCodes', dateKey);
+  const existing = await getDoc(ref);
+  if (existing.exists()) {
+    return existing.data() as DailyCode;
+  }
+
+  const now = Date.now();
+  const created: DailyCode = {
+    date: dateKey,
+    pin: generateSixDigitPin(),
+    qrToken: generateQrToken(),
+    createdAt: now,
+    rotatedAt: now,
+    rotatedBy: adminEmail,
+  };
+  await setDoc(ref, created);
+  return created;
+}
+
+export async function rotateDailyCode(dateKey: string, adminEmail: string): Promise<DailyCode> {
+  const now = Date.now();
+  const nextCode: DailyCode = {
+    date: dateKey,
+    pin: generateSixDigitPin(),
+    qrToken: generateQrToken(),
+    createdAt: now,
+    rotatedAt: now,
+    rotatedBy: adminEmail,
+  };
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    const prev = store.dailyCodes[dateKey];
+    store.dailyCodes[dateKey] = {
+      ...nextCode,
+      createdAt: prev?.createdAt ?? now,
+    };
+    writeDemoStore(store);
+    return store.dailyCodes[dateKey];
+  }
+
+  await setDoc(doc(db, 'dailyCodes', dateKey), nextCode);
+  return nextCode;
+}
+
+export function subscribeDailyCode(
+  dateKey: string,
+  cb: (code: DailyCode | null) => void
+): () => void {
+  if (!isFirebaseConfigured || !db) {
+    const emit = () => cb(readDemoStore().dailyCodes[dateKey] ?? null);
+    emit();
+    return subscribeDemo(emit);
+  }
+
+  return onSnapshot(doc(db, 'dailyCodes', dateKey), (snap) => {
+    cb(snap.exists() ? (snap.data() as DailyCode) : null);
+  });
+}
+
+// ============================================================================
+// Team Roster
+// ============================================================================
+export function subscribeMembers(cb: (members: TeamMember[]) => void): () => void {
+  if (!isFirebaseConfigured || !db) {
+    const emit = () => {
+      const list = [...readDemoStore().members].sort((a, b) => a.name.localeCompare(b.name));
+      cb(list);
+    };
+    emit();
+    return subscribeDemo(emit);
+  }
+
+  const q = query(collection(db, 'members'), orderBy('name', 'asc'));
+  return onSnapshot(q, (snap) => {
+    const list = snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<TeamMember, 'id'>),
+    }));
+    cb(list);
+  });
+}
+
+export async function addMember(name: string, subteam: string): Promise<void> {
+  const cleanName = name.trim();
+  const cleanSubteam = subteam.trim() || 'Member';
+  if (!cleanName) throw new Error('Member name is required.');
+  const id = slugifyMemberKey(cleanName);
+  const member: TeamMember = {
+    id,
+    name: cleanName,
+    subteam: cleanSubteam,
+    createdAt: Date.now(),
+  };
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    const idx = store.members.findIndex((m) => m.id === id);
+    if (idx >= 0) {
+      store.members[idx] = member;
+    } else {
+      store.members.push(member);
+    }
+    writeDemoStore(store);
+    return;
+  }
+
+  await setDoc(doc(db, 'members', id), {
+    name: member.name,
+    subteam: member.subteam,
+    createdAt: member.createdAt,
+  });
+}
+
+export async function removeMember(memberId: string): Promise<void> {
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    store.members = store.members.filter((m) => m.id !== memberId);
+    writeDemoStore(store);
+    return;
+  }
+  await deleteDoc(doc(db, 'members', memberId));
+}
+
+// ============================================================================
+// Attendance (Entering & Leaving Building)
+// ============================================================================
+export function subscribeAttendanceForDate(
+  dateKey: string,
+  cb: (records: AttendanceRecord[]) => void
+): () => void {
+  if (!isFirebaseConfigured || !db) {
+    const emit = () => {
+      const store = readDemoStore();
+      const list = Object.values(store.attendance)
+        .filter((r) => r.date === dateKey)
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      cb(list);
+    };
+    emit();
+    return subscribeDemo(emit);
+  }
+
+  const q = query(collection(db, 'attendance'), where('date', '==', dateKey));
+  return onSnapshot(q, (snap) => {
+    const list = snap.docs
+      .map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<AttendanceRecord, 'id'>),
+      }))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    cb(list);
+  });
+}
+
+function validateDemoCode(
+  store: DemoStore,
+  dateKey: string,
+  method: 'QR' | 'PIN',
+  code: string
+): void {
+  const daily = store.dailyCodes[dateKey];
+  if (!daily) {
+    throw new Error('No active shop code has been generated for today yet. Ask an admin to open the Admin Console.');
+  }
+  const normalized = code.trim();
+  if (method === 'PIN') {
+    if (normalized !== daily.pin) {
+      throw new Error('Incorrect 6-digit shop PIN for today. Check the kiosk display at the entrance.');
+    }
+  } else {
+    if (normalized !== daily.qrToken) {
+      throw new Error('This QR code is expired or invalid for today. Please scan the current shop QR code.');
+    }
+  }
+}
+
+export interface CheckActionInput {
+  dateKey: string;
+  memberName: string;
+  subteam: string;
+  method: 'QR' | 'PIN';
+  code: string;
+}
+
+export async function submitCheckIn(input: CheckActionInput): Promise<AttendanceRecord> {
+  const cleanName = input.memberName.trim();
+  if (!cleanName) throw new Error('Please select or enter your name.');
+  const cleanCode = input.code.trim();
+  if (!cleanCode) {
+    throw new Error(
+      input.method === 'QR'
+        ? 'Scan today’s shop QR code before checking in.'
+        : 'Enter today’s 6-digit shop PIN before checking in.'
+    );
+  }
+
+  const memberKey = slugifyMemberKey(cleanName);
+  const docId = `${input.dateKey}_${memberKey}`;
+  const now = Date.now();
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    validateDemoCode(store, input.dateKey, input.method, cleanCode);
+
+    const existing = store.attendance[docId];
+    const record: AttendanceRecord = {
+      id: docId,
+      date: input.dateKey,
+      memberKey,
+      memberName: cleanName,
+      subteam: input.subteam || existing?.subteam || 'Member',
+      status: 'in',
+      enteredAt: existing?.enteredAt && existing.status === 'in' ? existing.enteredAt : now,
+      leftAt: null,
+      method: input.method,
+      updatedAt: now,
+    };
+    store.attendance[docId] = record;
+    writeDemoStore(store);
+    cacheVerification({ date: input.dateKey, method: input.method, code: cleanCode });
+    return record;
+  }
+
+  const existingSnap = await getDoc(doc(db, 'attendance', docId));
+  const existingData = existingSnap.exists() ? (existingSnap.data() as AttendanceRecord) : null;
+  const proofId = `${input.dateKey}_${memberKey}_${now}_${generateQrToken().slice(0, 8)}`;
+
+  const recordData: Omit<AttendanceRecord, 'id'> & { proofId: string } = {
+    date: input.dateKey,
+    memberKey,
+    memberName: cleanName,
+    subteam: input.subteam || existingData?.subteam || 'Member',
+    status: 'in',
+    enteredAt: existingData?.enteredAt && existingData.status === 'in' ? existingData.enteredAt : now,
+    leftAt: null,
+    method: input.method,
+    updatedAt: now,
+    proofId,
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'checkInProofs', proofId), {
+      date: input.dateKey,
+      memberKey,
+      method: input.method,
+      code: cleanCode,
+      createdAt: now,
+    });
+    batch.set(doc(db, 'attendance', docId), recordData);
+    await batch.commit();
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : '';
+    if (message.includes('permission-denied') || message.includes('Missing or insufficient permissions')) {
+      throw new Error('Invalid QR code or 6-digit PIN for today’s meeting.');
+    }
+    throw err;
+  }
+
+  cacheVerification({ date: input.dateKey, method: input.method, code: cleanCode });
+  return { id: docId, ...recordData };
+}
+
+export async function submitCheckOut(input: {
+  dateKey: string;
+  memberName: string;
+  subteam: string;
+  method?: 'QR' | 'PIN';
+  code?: string;
+}): Promise<AttendanceRecord> {
+  const cleanName = input.memberName.trim();
+  if (!cleanName) throw new Error('Please select or enter your name.');
+
+  const cached = getCachedVerification(input.dateKey);
+  const method = input.code?.trim() ? input.method || 'PIN' : cached?.method;
+  const code = input.code?.trim() || cached?.code;
+
+  if (!method || !code) {
+    throw new Error('Scan today’s QR code or enter the 6-digit shop PIN to confirm check-out.');
+  }
+
+  const memberKey = slugifyMemberKey(cleanName);
+  const docId = `${input.dateKey}_${memberKey}`;
+  const now = Date.now();
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    validateDemoCode(store, input.dateKey, method, code);
+
+    const existing = store.attendance[docId];
+    const record: AttendanceRecord = {
+      id: docId,
+      date: input.dateKey,
+      memberKey,
+      memberName: cleanName,
+      subteam: input.subteam || existing?.subteam || 'Member',
+      status: 'left',
+      enteredAt: existing?.enteredAt ?? now,
+      leftAt: now,
+      method,
+      updatedAt: now,
+    };
+    store.attendance[docId] = record;
+    writeDemoStore(store);
+    cacheVerification({ date: input.dateKey, method, code });
+    return record;
+  }
+
+  const existingSnap = await getDoc(doc(db, 'attendance', docId));
+  const existingData = existingSnap.exists() ? (existingSnap.data() as AttendanceRecord) : null;
+  const proofId = `${input.dateKey}_${memberKey}_${now}_${generateQrToken().slice(0, 8)}`;
+
+  const recordData: Omit<AttendanceRecord, 'id'> & { proofId: string } = {
+    date: input.dateKey,
+    memberKey,
+    memberName: cleanName,
+    subteam: input.subteam || existingData?.subteam || 'Member',
+    status: 'left',
+    enteredAt: existingData?.enteredAt ?? now,
+    leftAt: now,
+    method: existingData?.method ?? method,
+    updatedAt: now,
+    proofId,
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'checkInProofs', proofId), {
+      date: input.dateKey,
+      memberKey,
+      method,
+      code,
+      createdAt: now,
+    });
+    batch.set(doc(db, 'attendance', docId), recordData);
+    await batch.commit();
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : '';
+    if (message.includes('permission-denied') || message.includes('Missing or insufficient permissions')) {
+      throw new Error('Invalid QR code or 6-digit PIN for today’s meeting.');
+    }
+    throw err;
+  }
+
+  cacheVerification({ date: input.dateKey, method, code });
+  return { id: docId, ...recordData };
+}
+
+export async function adminCheckOutMember(
+  dateKey: string,
+  record: AttendanceRecord
+): Promise<void> {
+  const now = Date.now();
+  const docId = `${dateKey}_${record.memberKey}`;
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    if (store.attendance[docId]) {
+      store.attendance[docId] = {
+        ...store.attendance[docId],
+        status: 'left',
+        leftAt: now,
+        updatedAt: now,
+      };
+      writeDemoStore(store);
+    }
+    return;
+  }
+
+  await setDoc(
+    doc(db, 'attendance', docId),
+    {
+      ...record,
+      status: 'left',
+      leftAt: now,
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+}
+
+// ============================================================================
+// Absences
+// ============================================================================
+export function subscribeAbsences(cb: (absences: AbsenceRecord[]) => void): () => void {
+  if (!isFirebaseConfigured || !db) {
+    const emit = () => {
+      const list = [...readDemoStore().absences].sort((a, b) => a.date.localeCompare(b.date));
+      cb(list);
+    };
+    emit();
+    return subscribeDemo(emit);
+  }
+
+  const q = query(collection(db, 'absences'), orderBy('date', 'asc'));
+  return onSnapshot(q, (snap) => {
+    const list = snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<AbsenceRecord, 'id'>),
+    }));
+    cb(list);
+  });
+}
+
+export async function submitAbsence(input: {
+  date: string;
+  memberName: string;
+  subteam: string;
+  reason: string;
+  note: string;
+}): Promise<AbsenceRecord> {
+  const cleanName = input.memberName.trim();
+  if (!cleanName) throw new Error('Please select or enter a member name.');
+  if (!input.date) throw new Error('Please choose a meeting date.');
+
+  const memberKey = slugifyMemberKey(cleanName);
+  const now = Date.now();
+  const id = `${input.date}_${memberKey}_${now}`;
+
+  const absence: AbsenceRecord = {
+    id,
+    date: input.date,
+    memberKey,
+    memberName: cleanName,
+    subteam: input.subteam || 'Member',
+    reason: input.reason || 'Other',
+    note: input.note.trim(),
+    createdAt: now,
+  };
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    store.absences.unshift(absence);
+    writeDemoStore(store);
+    return absence;
+  }
+
+  await setDoc(doc(db, 'absences', id), {
+    date: absence.date,
+    memberKey: absence.memberKey,
+    memberName: absence.memberName,
+    subteam: absence.subteam,
+    reason: absence.reason,
+    note: absence.note,
+    createdAt: absence.createdAt,
+  });
+
+  return absence;
+}
+
+export async function cancelAbsence(absenceId: string): Promise<void> {
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    store.absences = store.absences.filter((a) => a.id !== absenceId);
+    writeDemoStore(store);
+    return;
+  }
+  await deleteDoc(doc(db, 'absences', absenceId));
+}
+
+export function extractQrToken(rawValue: string): string {
+  const trimmed = rawValue.trim();
+  if (!trimmed) return '';
+  try {
+    const url = new URL(trimmed);
+    const param = url.searchParams.get('qr');
+    if (param) return param.trim();
+  } catch {
+    // not a URL
+  }
+  if (trimmed.startsWith('FRC10079:')) {
+    return trimmed.slice('FRC10079:'.length).trim();
+  }
+  return trimmed;
+}
+
+export function formatMethodLabel(method: VerificationMethod | null): string {
+  if (method === 'QR') return 'QR';
+  if (method === 'PIN') return 'PIN';
+  if (method === 'Admin') return 'Admin';
+  return '—';
+}
