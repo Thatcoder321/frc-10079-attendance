@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
   sendAdminPasswordReset,
+  setupAdminPassword,
   signInDemoAdmin,
   signInWithEmail,
   signInWithGoogle,
@@ -13,8 +14,10 @@ export function AdminSignInPage() {
   const { admin, loading } = useAuth();
   const navigate = useNavigate();
 
+  const [authMode, setAuthMode] = useState<'signin' | 'setup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -106,15 +109,44 @@ export function AdminSignInPage() {
     }
   };
 
+  const switchAuthMode = (mode: 'signin' | 'setup') => {
+    setAuthMode(mode);
+    setError('');
+    setPassword('');
+    setConfirmPassword('');
+  };
+
   const handleEmailSignIn = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
+
+    if (authMode === 'setup') {
+      if (password.length < 6) {
+        setError('Password must be at least 6 characters long.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
-      await signInWithEmail(email, password);
+      if (authMode === 'setup') {
+        await setupAdminPassword(email, password);
+      } else {
+        await signInWithEmail(email, password);
+      }
       navigate('/admin', { replace: true });
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Sign-in failed. Check your credentials.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : authMode === 'setup'
+            ? 'Unable to create admin password.'
+            : 'Sign-in failed. Check your credentials.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -163,7 +195,54 @@ export function AdminSignInPage() {
             </div>
           </header>
 
+          <div
+            role="tablist"
+            aria-label="Admin authentication mode"
+            className="grid grid-cols-2 p-1 rounded-full bg-surface-canvas border border-outline"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={authMode === 'signin'}
+              onClick={() => switchAuthMode('signin')}
+              className={`py-2 px-gutter-md rounded-full font-label text-label-md transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                authMode === 'signin'
+                  ? 'bg-primary text-on-primary'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={authMode === 'setup'}
+              onClick={() => switchAuthMode('setup')}
+              className={`py-2 px-gutter-md rounded-full font-label text-label-md transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                authMode === 'setup'
+                  ? 'bg-primary text-on-primary'
+                  : 'text-on-surface-variant hover:text-on-surface'
+              }`}
+            >
+              First-Time Setup
+            </button>
+          </div>
+
           <form onSubmit={handleEmailSignIn} className="flex flex-col gap-gutter-md">
+            {authMode === 'setup' && (
+              <div className="rounded-md bg-primary-container/60 border border-outline px-gutter-md py-2.5 flex items-start gap-gutter-xs">
+                <span
+                  className="material-symbols-outlined text-[18px] text-on-primary-container shrink-0 mt-0.5"
+                  aria-hidden="true"
+                >
+                  key
+                </span>
+                <p className="font-body text-body-sm text-on-primary-container">
+                  Pre-approved admins can create their password here without waiting for a reset email.
+                </p>
+              </div>
+            )}
+
             <label className="flex flex-col gap-gutter-xs w-full">
               <span className="font-label text-label-md text-on-surface">Email</span>
               <input
@@ -184,15 +263,17 @@ export function AdminSignInPage() {
             <div className="flex flex-col gap-gutter-xs w-full">
               <div className="flex items-center justify-between gap-gutter-sm">
                 <label htmlFor="admin-password" className="font-label text-label-md text-on-surface">
-                  Password
+                  {authMode === 'setup' ? 'Create Password' : 'Password'}
                 </label>
-                <button
-                  type="button"
-                  onClick={openResetDialog}
-                  className="text-on-primary-container hover:underline underline-offset-4 font-label text-label-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
-                >
-                  Forgot password?
-                </button>
+                {authMode === 'signin' && (
+                  <button
+                    type="button"
+                    onClick={openResetDialog}
+                    className="text-on-primary-container hover:underline underline-offset-4 font-label text-label-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+                  >
+                    Forgot password?
+                  </button>
+                )}
               </div>
               <div className="relative flex items-center">
                 <input
@@ -200,10 +281,11 @@ export function AdminSignInPage() {
                   name="password"
                   type={showPassword ? 'text' : 'password'}
                   required
-                  autoComplete="current-password"
+                  minLength={authMode === 'setup' ? 6 : undefined}
+                  autoComplete={authMode === 'setup' ? 'new-password' : 'current-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
+                  placeholder={authMode === 'setup' ? 'At least 6 characters' : 'Enter your password'}
                   className="w-full pl-gutter-md pr-11 py-3 rounded bg-surface border border-outline hover:border-outline-strong text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change"
                 />
                 <button
@@ -219,6 +301,24 @@ export function AdminSignInPage() {
                 </button>
               </div>
             </div>
+
+            {authMode === 'setup' && (
+              <label className="flex flex-col gap-gutter-xs w-full">
+                <span className="font-label text-label-md text-on-surface">Confirm Password</span>
+                <input
+                  id="admin-confirm-password"
+                  name="confirmPassword"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter your password"
+                  className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change"
+                />
+              </label>
+            )}
 
             {error && (
               <div
@@ -238,7 +338,13 @@ export function AdminSignInPage() {
               className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-3 rounded-full bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change mt-1 disabled:opacity-60"
             >
               <span className="font-label text-label-lg">
-                {submitting ? 'Signing In...' : 'Sign In'}
+                {submitting
+                  ? authMode === 'setup'
+                    ? 'Creating Password...'
+                    : 'Signing In...'
+                  : authMode === 'setup'
+                    ? 'Create Admin Password'
+                    : 'Sign In'}
               </span>
             </button>
           </form>

@@ -178,10 +178,31 @@ export function ReportAbsencePage() {
         note,
         schedule,
       });
+
+      let notifiedByEmail = false;
+      try {
+        const response = await fetch('/api/notify-absence', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            date: meetingDate,
+            memberName: resolvedMember.name,
+            reason,
+            note,
+          }),
+        });
+        if (response.ok) {
+          const data = (await response.json()) as { sent?: boolean };
+          notifiedByEmail = Boolean(data.sent);
+        }
+      } catch {
+        // Absence is already saved in Firestore; email failures must not block submission.
+      }
+
       setNote('');
       setFeedback({
         type: 'success',
-        message: `Absence reported for ${resolvedMember.name} on ${formatShortDate(meetingDate)}.`,
+        message: `Absence reported for ${resolvedMember.name} on ${formatShortDate(meetingDate)}${notifiedByEmail ? ' — mentors notified by email.' : '.'}`,
       });
     } catch (err: unknown) {
       setFeedback({

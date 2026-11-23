@@ -1,4 +1,6 @@
 import {
+  createUserWithEmailAndPassword,
+  deleteUser,
   onAuthStateChanged,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -277,7 +279,11 @@ function mapAuthErrorMessage(err: unknown, fallback: string): string {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'Invalid email or password. If you haven’t set a password yet, use "Forgot password?" below.';
+      return 'Invalid email or password. If you haven’t set a password yet, switch to "First-Time Setup" above or use "Forgot password?" below.';
+    case 'auth/email-already-in-use':
+      return 'An account already exists for this email. Use "Sign In" or "Forgot password?" instead.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters long.';
     case 'auth/invalid-email':
       return 'Please enter a valid email address.';
     case 'auth/too-many-requests':
@@ -308,6 +314,58 @@ export async function signInWithEmail(email: string, password: string): Promise<
     return await verifyFirebaseAdmin(cred.user);
   } catch (err: unknown) {
     throw new Error(mapAuthErrorMessage(err, 'Sign-in failed. Check your credentials.'));
+  }
+}
+
+export async function setupAdminPassword(email: string, password: string): Promise<AdminUser> {
+  const cleanEmail = email.trim();
+  const emailLower = cleanEmail.toLowerCase();
+  if (!cleanEmail) {
+    throw new Error('Please enter your admin email address.');
+  }
+  if (password.length < 6) {
+    throw new Error('Password must be at least 6 characters long.');
+  }
+
+  if (!isFirebaseConfigured || !auth || !db) {
+    const store = readDemoStore();
+    const admin: AdminUser = {
+      uid: 'demo-admin',
+      email: cleanEmail,
+      displayName: (cleanEmail.split('@')[0] || 'Admin').replace(/[._-]+/g, ' '),
+      isDemo: true,
+    };
+    store.demoAdmin = admin;
+    writeDemoStore(store);
+    return admin;
+  }
+
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+    try {
+      const adminSnap = await getDoc(doc(db, 'admins', emailLower));
+      if (!adminSnap.exists()) {
+        try {
+          await deleteUser(cred.user);
+        } catch {
+          await signOut(auth);
+        }
+        throw new Error(
+          `Access denied: ${cleanEmail} is not registered in the admins collection.`
+        );
+      }
+      return await verifyFirebaseAdmin(cred.user);
+    } catch (innerErr: unknown) {
+      if (auth.currentUser && auth.currentUser.uid === cred.user.uid) {
+        const snapCheck = await getDoc(doc(db, 'admins', emailLower)).catch(() => null);
+        if (!snapCheck || !snapCheck.exists()) {
+          await deleteUser(cred.user).catch(() => signOut(auth!));
+        }
+      }
+      throw innerErr;
+    }
+  } catch (err: unknown) {
+    throw new Error(mapAuthErrorMessage(err, 'Unable to set up admin password.'));
   }
 }
 
