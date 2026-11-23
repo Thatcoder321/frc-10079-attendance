@@ -11,6 +11,8 @@ import { useAuth } from '../context/AuthContext';
 import {
   adminCheckOutMember,
   autoForceSignOutExpired,
+  cancelAbsence,
+  deleteAttendanceRecord,
   ensureDailyCode,
   formatMethodLabel,
   normalizeAttendanceRecord,
@@ -30,6 +32,7 @@ import {
   getMeetingWindow,
   getTimeUntilMidnight,
   MEETING_SCHEDULE_LABEL,
+  TEST_OPEN_ALL_DAY,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import type {
@@ -392,7 +395,9 @@ export function AdminDashboardPage() {
               <div className="flex flex-col gap-gutter-xs">
                 <h1 className="font-title text-title-lg text-on-surface">Today’s Check-In Code</h1>
                 <p className="font-body text-body-sm text-on-surface-variant">
-                  {MEETING_SCHEDULE_LABEL} · Auto force sign-out at 6:00 PM (time capped at 5:30 PM).
+                  {TEST_OPEN_ALL_DAY
+                    ? `Testing Mode: Open all day (12:00 AM – 11:59 PM) · Regular: ${MEETING_SCHEDULE_LABEL}`
+                    : `${MEETING_SCHEDULE_LABEL} · Auto force sign-out at 6:00 PM (time capped at 5:30 PM).`}
                 </p>
               </div>
               <span className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-surface-canvas border border-outline text-on-surface-variant">
@@ -425,7 +430,10 @@ export function AdminDashboardPage() {
                   {dailyCode ? formatSpacedPin(dailyCode.pin) : '--- ---'}
                 </div>
                 <span className="font-body text-body-sm text-on-surface-variant">
-                  {formatDisplayDate(todayKey)} · Check-in window 3:15 PM – 5:30 PM
+                  {formatDisplayDate(todayKey)} ·{' '}
+                  {TEST_OPEN_ALL_DAY
+                    ? 'Check-in window 12:00 AM – 11:59 PM (Testing)'
+                    : 'Check-in window 3:15 PM – 5:30 PM'}
                 </span>
               </div>
             </div>
@@ -713,15 +721,38 @@ export function AdminDashboardPage() {
                           <span className="font-body text-body-sm text-on-surface-variant">
                             {row.methodText}
                           </span>
-                          {row.status === 'in' && row.rawRecord && (
+                          <div className="flex items-center gap-gutter-xs shrink-0">
+                            {row.status === 'in' && row.rawRecord && (
+                              <button
+                                type="button"
+                                onClick={() => adminCheckOutMember(selectedDate, row.rawRecord!)}
+                                className="px-2.5 py-1 rounded-full border border-outline hover:border-outline-strong text-on-surface font-label text-label-sm transition-colors duration-state-change"
+                              >
+                                Mark Left
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => adminCheckOutMember(selectedDate, row.rawRecord!)}
-                              className="px-2.5 py-1 rounded-full border border-outline hover:border-outline-strong text-on-surface font-label text-label-sm transition-colors duration-state-change shrink-0"
+                              aria-label={`Delete ${row.memberName} record`}
+                              onClick={() => {
+                                const msg = row.rawRecord
+                                  ? `Delete attendance record for ${row.memberName}?`
+                                  : `Delete absence notice for ${row.memberName}?`;
+                                if (!window.confirm(msg)) return;
+                                if (row.rawRecord) {
+                                  deleteAttendanceRecord(row.rawRecord.id);
+                                } else {
+                                  cancelAbsence(row.id);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-outline hover:border-outline-strong text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change"
                             >
-                              Mark Left
+                              <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                                delete
+                              </span>
+                              <span>Delete</span>
                             </button>
-                          )}
+                          </div>
                         </div>
                       </td>
                     </tr>

@@ -870,6 +870,18 @@ export async function adminCheckOutMember(
   );
 }
 
+export async function deleteAttendanceRecord(recordId: string): Promise<void> {
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    if (store.attendance[recordId]) {
+      delete store.attendance[recordId];
+      writeDemoStore(store);
+    }
+    return;
+  }
+  await deleteDoc(doc(db, 'attendance', recordId));
+}
+
 // ============================================================================
 // Absences
 // ============================================================================

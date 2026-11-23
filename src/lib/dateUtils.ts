@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 
+// Set to false to restore strict Mon & Thu · 3:15 PM – 5:30 PM (6:00 PM auto force sign-out)
+export const TEST_OPEN_ALL_DAY = true;
+
 export const MEETING_DAYS = [1, 4] as const; // Monday (1) & Thursday (4)
 export const MEETING_START_HOUR = 15; // 3:15 PM
 export const MEETING_START_MINUTE = 15;
@@ -34,6 +37,16 @@ export function getMeetingWindow(dateKey: string): {
   forceSignOutMs: number;
 } {
   const [y, m, d] = dateKey.split('-').map(Number);
+  if (TEST_OPEN_ALL_DAY) {
+    const start = new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0);
+    const end = new Date(y, (m || 1) - 1, d || 1, 23, 59, 0, 0);
+    const forceSignOut = new Date(y, (m || 1) - 1, d || 1, 23, 59, 59, 999);
+    return {
+      startMs: start.getTime(),
+      endMs: end.getTime(),
+      forceSignOutMs: forceSignOut.getTime(),
+    };
+  }
   const start = new Date(y, (m || 1) - 1, d || 1, MEETING_START_HOUR, MEETING_START_MINUTE, 0, 0);
   const end = new Date(y, (m || 1) - 1, d || 1, MEETING_END_HOUR, MEETING_END_MINUTE, 0, 0);
   const forceSignOut = new Date(
@@ -56,7 +69,7 @@ export function getMeetingSessionState(
   dateKey: string,
   now: Date = new Date()
 ): MeetingSessionState {
-  if (!isMeetingDay(dateKey)) {
+  if (!TEST_OPEN_ALL_DAY && !isMeetingDay(dateKey)) {
     return 'no-meeting';
   }
   const { startMs, endMs, forceSignOutMs } = getMeetingWindow(dateKey);

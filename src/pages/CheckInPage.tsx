@@ -24,6 +24,7 @@ import {
   getTimeUntilMidnight,
   MEETING_SCHEDULE_LABEL,
   slugifyMemberKey,
+  TEST_OPEN_ALL_DAY,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import { isFirebaseConfigured } from '../lib/firebase';
@@ -335,8 +336,9 @@ export function CheckInPage() {
               )}
             </div>
             <p className="font-body text-body-sm text-on-surface-variant">
-              Meetings: {MEETING_SCHEDULE_LABEL} · Auto force sign-out at 6:00 PM · Code resets in{' '}
-              {midnightCountdown}
+              {TEST_OPEN_ALL_DAY
+                ? `Testing Mode: Check-in open 12:00 AM – 11:59 PM · Code resets in ${midnightCountdown}`
+                : `Meetings: ${MEETING_SCHEDULE_LABEL} · Auto force sign-out at 6:00 PM · Code resets in ${midnightCountdown}`}
             </p>
           </div>
         </section>
