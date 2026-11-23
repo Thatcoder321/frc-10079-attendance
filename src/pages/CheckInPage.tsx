@@ -28,6 +28,7 @@ import {
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import { isFirebaseConfigured } from '../lib/firebase';
+import { loadSavedMember, saveSelectedMember } from '../lib/memberStorage';
 import type { AbsenceRecord, AttendanceRecord, AttendanceStatus, TeamMember } from '../types/attendance';
 
 export function CheckInPage() {
@@ -36,9 +37,15 @@ export function CheckInPage() {
   const [rawRecords, setRawRecords] = useState<AttendanceRecord[]>([]);
   const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
 
-  const [selectedMemberId, setSelectedMemberId] = useState<string>('');
-  const [isManualMode, setIsManualMode] = useState(false);
-  const [manualName, setManualName] = useState('');
+  const [selectedMemberId, setSelectedMemberId] = useState<string>(
+    () => loadSavedMember()?.selectedMemberId ?? ''
+  );
+  const [isManualMode, setIsManualMode] = useState<boolean>(
+    () => loadSavedMember()?.isManualMode ?? false
+  );
+  const [manualName, setManualName] = useState<string>(
+    () => loadSavedMember()?.manualName ?? ''
+  );
 
   const [verifyMode, setVerifyMode] = useState<'qr' | 'pin'>('qr');
   const [scannedToken, setScannedToken] = useState('');
@@ -73,16 +80,21 @@ export function CheckInPage() {
   useEffect(() => {
     const unsubMembers = subscribeMembers((list) => {
       setMembers(list);
+      if (list.length === 0) {
+        setIsManualMode(true);
+        return;
+      }
       setSelectedMemberId((prev) => {
         if (prev && list.some((m) => m.id === prev)) return prev;
         return list[0]?.id || '';
       });
-      if (list.length === 0) {
-        setIsManualMode(true);
-      }
     });
     return unsubMembers;
   }, []);
+
+  useEffect(() => {
+    saveSelectedMember({ isManualMode, selectedMemberId, manualName });
+  }, [isManualMode, selectedMemberId, manualName]);
 
   useEffect(() => {
     const unsubAttendance = subscribeAttendanceForDate(todayKey, setRawRecords);

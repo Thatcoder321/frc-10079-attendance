@@ -17,6 +17,7 @@ import {
   slugifyMemberKey,
   useCurrentDateKey,
 } from '../lib/dateUtils';
+import { loadSavedMember } from '../lib/memberStorage';
 import type { AbsenceRecord, TeamMember } from '../types/attendance';
 
 const REASON_OPTIONS = [
@@ -39,7 +40,10 @@ export function ReportAbsencePage() {
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
 
-  const [memberInput, setMemberInput] = useState('');
+  const [memberInput, setMemberInput] = useState(() => {
+    const saved = loadSavedMember();
+    return saved?.isManualMode ? saved.manualName : '';
+  });
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [meetingDate, setMeetingDate] = useState(upcomingMeetingKey);
   const [reason, setReason] = useState('Academics / Exam');
@@ -54,7 +58,15 @@ export function ReportAbsencePage() {
   useEffect(() => {
     const unsubMembers = subscribeMembers((list) => {
       setMembers(list);
-      setMemberInput((prev) => prev || list[0]?.name || '');
+      setMemberInput((prev) => {
+        if (prev) return prev;
+        const saved = loadSavedMember();
+        if (saved?.selectedMemberId) {
+          const match = list.find((m) => m.id === saved.selectedMemberId);
+          if (match) return match.name;
+        }
+        return list[0]?.name || '';
+      });
     });
     const unsubAbsences = subscribeAbsences(setAbsences);
     return () => {
