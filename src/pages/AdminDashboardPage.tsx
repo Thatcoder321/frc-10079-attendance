@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
-import { KioskDialog } from '../components/KioskDialog';
+import {
+  CheckInFullscreenDialog,
+  type CheckInFullscreenHandle,
+} from '../components/CheckInFullscreenDialog';
 import { RosterDialog } from '../components/RosterDialog';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
@@ -68,7 +71,7 @@ export function AdminDashboardPage() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('all');
-  const [kioskOpen, setKioskOpen] = useState(false);
+  const fullscreenDialogRef = useRef<CheckInFullscreenHandle>(null);
   const [rosterOpen, setRosterOpen] = useState(false);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -326,7 +329,7 @@ export function AdminDashboardPage() {
             </Link>
           </div>
 
-          {/* Right: Date Picker, Kiosk Fullscreen, Admin Chip + Sign Out */}
+          {/* Right: Date Picker, Display Fullscreen, Admin Chip + Sign Out */}
           <div className="flex items-center gap-gutter-sm sm:gap-gutter-md">
             <label className="hidden md:flex items-center gap-gutter-xs px-3 py-1.5 rounded-full bg-surface border border-outline text-on-surface cursor-pointer hover:border-outline-strong">
               <span className="material-symbols-outlined text-[18px] text-on-surface-variant" aria-hidden="true">
@@ -346,13 +349,13 @@ export function AdminDashboardPage() {
 
             <button
               type="button"
-              onClick={() => setKioskOpen(true)}
+              onClick={() => fullscreenDialogRef.current?.openFullscreen()}
               className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change"
             >
               <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                 fullscreen
               </span>
-              <span className="font-label text-label-md whitespace-nowrap">Kiosk Fullscreen</span>
+              <span className="font-label text-label-md whitespace-nowrap">Display Fullscreen</span>
             </button>
 
             <div className="flex items-center gap-gutter-sm pl-gutter-sm border-l border-outline">
@@ -406,7 +409,7 @@ export function AdminDashboardPage() {
             <div className="flex flex-col sm:flex-row items-center gap-gutter-lg py-gutter-xs">
               <div
                 className="w-36 h-36 p-3 bg-surface border border-outline rounded-md flex items-center justify-center shrink-0 [&>svg]:w-full [&>svg]:h-full"
-                aria-label="Shop check-in QR code"
+                aria-label="Check-in QR code"
                 dangerouslySetInnerHTML={
                   qrSvg
                     ? { __html: qrSvg }
@@ -416,7 +419,7 @@ export function AdminDashboardPage() {
 
               <div className="flex-1 w-full bg-primary-container rounded-md p-gutter-lg flex flex-col items-center sm:items-start justify-center gap-gutter-xs">
                 <span className="font-label text-label-sm text-on-primary-container uppercase tracking-wider">
-                  Daily Shop PIN
+                  Daily Check-In PIN
                 </span>
                 <div className="font-mono text-headline-lg tabular-nums text-on-surface tracking-widest">
                   {dailyCode ? formatSpacedPin(dailyCode.pin) : '--- ---'}
@@ -430,7 +433,7 @@ export function AdminDashboardPage() {
             <footer className="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-outline">
               <button
                 type="button"
-                onClick={() => setKioskOpen(true)}
+                onClick={() => fullscreenDialogRef.current?.openFullscreen()}
                 className="inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-2.5 rounded-full bg-secondary text-on-secondary hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-strong focus-visible:ring-offset-2 transition-opacity duration-state-change ease-state-change"
               >
                 <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
@@ -730,14 +733,11 @@ export function AdminDashboardPage() {
         </section>
       </main>
 
-      <KioskDialog
-        open={kioskOpen}
-        onClose={() => setKioskOpen(false)}
+      <CheckInFullscreenDialog
+        ref={fullscreenDialogRef}
         dailyCode={dailyCode}
         qrSvg={qrSvg}
         dateKey={todayKey}
-        onRotate={handleRotateCode}
-        rotating={rotating}
       />
 
       <RosterDialog open={rosterOpen} onClose={() => setRosterOpen(false)} members={members} />

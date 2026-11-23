@@ -10,7 +10,7 @@ interface PinInputProps {
  * Single accessible numeric input visually rendered across 6 Stitch monospace digit slots.
  * Avoids split-input keyboard/paste/screen-reader issues while matching the Stitch UI.
  */
-export function PinInput({ value, onChange, id = 'shop-pin-input' }: PinInputProps) {
+export function PinInput({ value, onChange, id = 'daily-pin-input' }: PinInputProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [focused, setFocused] = useState(false);
 
@@ -24,12 +24,12 @@ export function PinInput({ value, onChange, id = 'shop-pin-input' }: PinInputPro
         onClick={() => inputRef.current?.focus()}
       >
         <label htmlFor={id} className="sr-only">
-          6-digit shop PIN
+          6-digit daily PIN
         </label>
         <input
           ref={inputRef}
           id={id}
-          name="shopPin"
+          name="dailyPin"
           type="text"
           inputMode="numeric"
           autoComplete="one-time-code"

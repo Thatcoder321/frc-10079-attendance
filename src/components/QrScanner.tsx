@@ -102,7 +102,7 @@ export function QrScanner({ scannedToken, onScan, onReset, onSwitchToPin }: QrSc
     } catch {
       stopCamera();
       setStatus('error');
-      setErrorMsg('Camera permission was blocked or no camera was found. You can enter the 6-digit shop PIN instead.');
+      setErrorMsg('Camera permission was blocked or no camera was found. You can enter the 6-digit daily PIN instead.');
     }
   };
 
@@ -153,7 +153,7 @@ export function QrScanner({ scannedToken, onScan, onReset, onSwitchToPin }: QrSc
         ) : status === 'scanning' ? (
           <div className="absolute bottom-2 inset-x-0 z-10 flex justify-center">
             <span className="px-2.5 py-0.5 rounded-full bg-surface/90 border border-outline font-label text-label-sm text-on-surface">
-              Point at shop QR...
+              Point at check-in QR...
             </span>
           </div>
         ) : (
@@ -231,7 +231,7 @@ export function QrScanner({ scannedToken, onScan, onReset, onSwitchToPin }: QrSc
         </div>
       ) : (
         <p className="font-body text-body-sm text-on-surface-variant text-center max-w-sm text-pretty">
-          Scan the QR code displayed at the robotics shop entrance.
+          Scan the QR code displayed at the meeting entrance.
         </p>
       )}
     </div>

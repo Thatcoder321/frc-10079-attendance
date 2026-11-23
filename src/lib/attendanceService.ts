@@ -617,16 +617,16 @@ function validateDemoCode(
 ): void {
   const daily = store.dailyCodes[dateKey];
   if (!daily) {
-    throw new Error('No active shop code has been generated for today yet. Ask an admin to open the Admin Console.');
+    throw new Error('No active check-in code has been generated for today yet. Ask an admin to open the Admin Console.');
   }
   const normalized = code.trim();
   if (method === 'PIN') {
     if (normalized !== daily.pin) {
-      throw new Error('Incorrect 6-digit shop PIN for today. Check the kiosk display at the entrance.');
+      throw new Error('Incorrect 6-digit daily PIN for today. Check the check-in display at the entrance.');
     }
   } else {
     if (normalized !== daily.qrToken) {
-      throw new Error('This QR code is expired or invalid for today. Please scan the current shop QR code.');
+      throw new Error('This QR code is expired or invalid for today. Please scan the current check-in QR code.');
     }
   }
 }
@@ -657,8 +657,8 @@ export async function submitCheckIn(input: CheckActionInput): Promise<Attendance
   if (!cleanCode) {
     throw new Error(
       input.method === 'QR'
-        ? 'Scan today’s shop QR code before checking in.'
-        : 'Enter today’s 6-digit shop PIN before checking in.'
+        ? 'Scan today’s check-in QR code before checking in.'
+        : 'Enter today’s 6-digit daily PIN before checking in.'
     );
   }
 
@@ -759,7 +759,7 @@ export async function submitCheckOut(input: {
   const code = input.code?.trim() || cached?.code;
 
   if (!method || !code) {
-    throw new Error('Scan today’s QR code or enter the 6-digit shop PIN to confirm check-out.');
+    throw new Error('Scan today’s QR code or enter the 6-digit daily PIN to confirm check-out.');
   }
 
   const memberKey = slugifyMemberKey(cleanName);

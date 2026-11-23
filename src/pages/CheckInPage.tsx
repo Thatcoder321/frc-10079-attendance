@@ -48,7 +48,7 @@ export function CheckInPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [midnightCountdown, setMidnightCountdown] = useState(() => getTimeUntilMidnight());
 
-  // Check for deep-linked ?qr=<TOKEN> from scanning the shop entrance QR with native phone camera
+  // Check for deep-linked ?qr=<TOKEN> from scanning the entrance QR with native phone camera
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const qrParam = params.get('qr');
@@ -59,7 +59,7 @@ export function CheckInPage() {
         setScannedToken(token);
         setFeedback({
           type: 'success',
-          message: 'Shop QR code detected. Select your name and tap Check In or Check Out.',
+          message: 'Check-in QR code detected. Select your name and tap Check In or Check Out.',
         });
       }
       params.delete('qr');
@@ -185,12 +185,12 @@ export function CheckInPage() {
     if (verifyMode === 'qr' && !code) {
       setFeedback({
         type: 'error',
-        message: 'Scan today’s shop QR code (or switch to 6-Digit PIN) to check in.',
+        message: 'Scan today’s check-in QR code (or switch to 6-Digit PIN) to check in.',
       });
       return;
     }
     if (verifyMode === 'pin' && code.length !== 6) {
-      setFeedback({ type: 'error', message: 'Enter all 6 digits of today’s shop PIN.' });
+      setFeedback({ type: 'error', message: 'Enter all 6 digits of today’s daily PIN.' });
       return;
     }
 
@@ -230,13 +230,13 @@ export function CheckInPage() {
     if (!activeCode && !cached) {
       setFeedback({
         type: 'error',
-        message: 'Scan today’s QR code or enter today’s 6-digit shop PIN to check out.',
+        message: 'Scan today’s QR code or enter today’s 6-digit daily PIN to check out.',
       });
       return;
     }
 
     if (verifyMode === 'pin' && activeCode && activeCode.length !== 6 && !cached) {
-      setFeedback({ type: 'error', message: 'Enter all 6 digits of today’s shop PIN.' });
+      setFeedback({ type: 'error', message: 'Enter all 6 digits of today’s daily PIN.' });
       return;
     }
 
@@ -347,7 +347,7 @@ export function CheckInPage() {
             <div className="flex flex-col gap-gutter-xs">
               <h2 className="font-title text-title-lg text-on-surface">Member Check-In &amp; Out</h2>
               <p className="font-body text-body-sm text-on-surface-variant text-pretty">
-                Select your name to log when you enter or leave the robotics shop.
+                Select your name to log when you enter or leave the building.
               </p>
             </div>
             <StatusBadge status={currentStatus} forceSignedOut={isForceSignedOut} />
@@ -537,7 +537,7 @@ export function CheckInPage() {
               </span>
             </div>
             <p className="font-body text-body-sm text-on-surface-variant">
-              Required for check-in to confirm shop attendance (cannot be done from home).
+              Required for check-in to confirm in-person attendance (cannot be done from home).
             </p>
           </header>
 
@@ -617,7 +617,7 @@ export function CheckInPage() {
               >
                 <PinInput value={pinCode} onChange={setPinCode} />
                 <p className="font-body text-body-sm text-on-surface-variant text-center">
-                  No phone? Enter today’s 6-digit shop PIN displayed on the kiosk.
+                  No phone? Enter today’s 6-digit daily PIN.
                 </p>
               </div>
             )}
