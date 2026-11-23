@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 // Set to false to restore strict Mon & Thu · 3:15 PM – 5:30 PM (6:00 PM auto force sign-out)
-export const TEST_OPEN_ALL_DAY = true;
+export const TEST_OPEN_ALL_DAY = false;
 
 export const MEETING_DAYS = [1, 4] as const; // Monday (1) & Thursday (4)
 export const MEETING_START_HOUR = 15; // 3:15 PM
