@@ -4,8 +4,10 @@ import { QrScanner } from '../components/QrScanner';
 import { StatusBadge } from '../components/StatusBadge';
 import { TopNav } from '../components/TopNav';
 import {
+  autoForceSignOutExpired,
   extractQrToken,
   getCachedVerification,
+  normalizeAttendanceRecord,
   submitCheckIn,
   submitCheckOut,
   subscribeAbsences,
@@ -16,16 +18,21 @@ import {
   formatDisplayDate,
   formatDuration,
   formatTime,
+  getMeetingSessionState,
+  getMeetingWindow,
+  getNextMeetingDateKey,
   getTimeUntilMidnight,
+  MEETING_SCHEDULE_LABEL,
   slugifyMemberKey,
   useCurrentDateKey,
 } from '../lib/dateUtils';
+import { isFirebaseConfigured } from '../lib/firebase';
 import type { AbsenceRecord, AttendanceRecord, AttendanceStatus, TeamMember } from '../types/attendance';
 
 export function CheckInPage() {
   const todayKey = useCurrentDateKey();
   const [members, setMembers] = useState<TeamMember[]>([]);
-  const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [rawRecords, setRawRecords] = useState<AttendanceRecord[]>([]);
   const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
 
   const [selectedMemberId, setSelectedMemberId] = useState<string>('');
@@ -77,7 +84,7 @@ export function CheckInPage() {
   }, []);
 
   useEffect(() => {
-    const unsubAttendance = subscribeAttendanceForDate(todayKey, setRecords);
+    const unsubAttendance = subscribeAttendanceForDate(todayKey, setRawRecords);
     const unsubAbsences = subscribeAbsences(setAbsences);
     return () => {
       unsubAttendance();
@@ -89,9 +96,31 @@ export function CheckInPage() {
     const id = window.setInterval(() => {
       setNowMs(Date.now());
       setMidnightCountdown(getTimeUntilMidnight());
-    }, 30000);
+    }, 15000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Automatically persist 5:30 PM force sign-outs in Local Demo Mode
+  useEffect(() => {
+    if (!isFirebaseConfigured && rawRecords.length > 0) {
+      autoForceSignOutExpired(todayKey, rawRecords, nowMs).catch(() => {});
+    }
+  }, [todayKey, rawRecords, nowMs]);
+
+  const records = useMemo(
+    () => rawRecords.map((r) => normalizeAttendanceRecord(r, nowMs)),
+    [rawRecords, nowMs]
+  );
+
+  const sessionState = useMemo(
+    () => getMeetingSessionState(todayKey, new Date(nowMs)),
+    [todayKey, nowMs]
+  );
+
+  const nextMeetingLabel = useMemo(
+    () => formatDisplayDate(getNextMeetingDateKey(new Date(nowMs))),
+    [nowMs]
+  );
 
   const activeMember = useMemo(() => {
     if (isManualMode) {
@@ -131,12 +160,14 @@ export function CheckInPage() {
     return 'none';
   }, [memberRecord, memberAbsenceToday]);
 
+  const isForceSignedOut = Boolean(memberRecord?.status === 'left' && memberRecord?.forceSignedOut);
   const enteredText = formatTime(memberRecord?.enteredAt ?? null);
   const leftText = formatTime(memberRecord?.leftAt ?? null);
+  const cappedNowMs = Math.min(nowMs, getMeetingWindow(todayKey).endMs);
   const durationText = formatDuration(
     memberRecord?.enteredAt ?? null,
     memberRecord?.leftAt ?? null,
-    nowMs
+    cappedNowMs
   );
 
   const getActiveCode = () => {
@@ -232,14 +263,43 @@ export function CheckInPage() {
     }
   };
 
+  const canCheckOut =
+    (sessionState === 'active' || sessionState === 'grace') && currentStatus === 'in';
+
   const getMemberStatusLabel = (member: TeamMember): string => {
     const rec = records.find((r) => r.memberKey === member.id);
     if (rec?.status === 'in') return `${member.name} · ${member.subteam} (In Building)`;
-    if (rec?.status === 'left') return `${member.name} · ${member.subteam} (Left Building)`;
+    if (rec?.status === 'left') {
+      return rec.forceSignedOut
+        ? `${member.name} · ${member.subteam} (Force Signed Out)`
+        : `${member.name} · ${member.subteam} (Left Building)`;
+    }
     const abs = absences.find((a) => a.date === todayKey && a.memberKey === member.id);
     if (abs) return `${member.name} · ${member.subteam} (Absence Reported)`;
     return `${member.name} · ${member.subteam} (Not Checked In)`;
   };
+
+  const sessionPillLabel =
+    sessionState === 'active'
+      ? 'Live Session'
+      : sessionState === 'before'
+        ? 'Opens at 3:15 PM'
+        : sessionState === 'grace'
+          ? 'Sign-Out Window · Until 6:00 PM'
+          : sessionState === 'ended'
+            ? 'Force Sign-Out Complete'
+            : 'No Meeting Today';
+
+  const scheduleNotice =
+    sessionState === 'no-meeting'
+      ? `No meeting scheduled today. Build meetings are held Mondays & Thursdays from 3:15 PM to 5:30 PM. Next meeting: ${nextMeetingLabel}.`
+      : sessionState === 'before'
+        ? 'Check-in opens at 3:15 PM today (counted until 5:30 PM; auto force sign-out runs at 6:00 PM).'
+        : sessionState === 'grace'
+          ? 'Meeting ended at 5:30 PM. Check-in is closed, but you have until 6:00 PM to sign out (time is capped at 5:30 PM) before an automatic force sign-out.'
+          : sessionState === 'ended'
+            ? 'Sign-out window closed at 6:00 PM. Anyone who did not check out was automatically force signed out (time capped at 5:30 PM).'
+            : null;
 
   return (
     <div className="min-h-screen flex flex-col bg-surface-canvas">
@@ -254,18 +314,29 @@ export function CheckInPage() {
           <div className="flex flex-col gap-gutter-xs">
             <div className="flex flex-wrap items-center gap-gutter-sm">
               <h1 id="session-heading" className="font-headline text-headline-lg text-on-surface">
-                {formatDisplayDate(todayKey)} · Build Meeting
+                {formatDisplayDate(todayKey)} ·{' '}
+                {sessionState === 'no-meeting' ? 'Off Day' : 'Build Meeting'}
               </h1>
-              <span
-                role="status"
-                className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-primary-container text-on-primary-container"
-              >
-                <span className="w-2 h-2 rounded-full bg-primary" aria-hidden="true" />
-                <span className="font-label text-label-sm">Live Session</span>
-              </span>
+              {sessionState === 'active' ? (
+                <span
+                  role="status"
+                  className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-primary-container text-on-primary-container"
+                >
+                  <span className="w-2 h-2 rounded-full bg-primary" aria-hidden="true" />
+                  <span className="font-label text-label-sm">{sessionPillLabel}</span>
+                </span>
+              ) : (
+                <span
+                  role="status"
+                  className="inline-flex items-center px-3 py-1 rounded-full bg-surface text-on-surface border border-outline-strong"
+                >
+                  <span className="font-label text-label-sm">{sessionPillLabel}</span>
+                </span>
+              )}
             </div>
             <p className="font-body text-body-sm text-on-surface-variant">
-              Daily code resets at midnight · Resets in {midnightCountdown}
+              Meetings: {MEETING_SCHEDULE_LABEL} · Auto force sign-out at 6:00 PM · Code resets in{' '}
+              {midnightCountdown}
             </p>
           </div>
         </section>
@@ -279,13 +350,31 @@ export function CheckInPage() {
                 Select your name to log when you enter or leave the robotics shop.
               </p>
             </div>
-            <StatusBadge status={currentStatus} />
+            <StatusBadge status={currentStatus} forceSignedOut={isForceSignedOut} />
           </header>
+
+          {scheduleNotice && (
+            <div
+              role="status"
+              className="rounded-md bg-surface-canvas border border-outline px-gutter-md py-3 flex items-start gap-gutter-sm"
+            >
+              <span
+                className="material-symbols-outlined text-[20px] text-on-surface shrink-0 mt-0.5"
+                aria-hidden="true"
+              >
+                schedule
+              </span>
+              <p className="font-body text-body-sm text-on-surface">{scheduleNotice}</p>
+            </div>
+          )}
 
           {/* Registered Member Dropdown + Manual Name Entry Toggle */}
           <div className="flex flex-col gap-gutter-sm">
             <div className="flex items-center justify-between gap-gutter-sm">
-              <label htmlFor={isManualMode ? 'manual-name-input' : 'member-select'} className="font-label text-label-md text-on-surface">
+              <label
+                htmlFor={isManualMode ? 'manual-name-input' : 'member-select'}
+                className="font-label text-label-md text-on-surface"
+              >
                 Team Member
               </label>
               {members.length > 0 && (
@@ -351,9 +440,9 @@ export function CheckInPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
             <button
               type="button"
-              disabled={submitting}
+              disabled={submitting || sessionState !== 'active'}
               onClick={handleCheckIn}
-              className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-3.5 rounded-full bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change disabled:opacity-60"
+              className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-3.5 rounded-full bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <span className="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">
                 login
@@ -365,9 +454,9 @@ export function CheckInPage() {
 
             <button
               type="button"
-              disabled={submitting}
+              disabled={submitting || !canCheckOut}
               onClick={handleCheckOut}
-              className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-3.5 rounded-full bg-secondary text-on-secondary hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-strong focus-visible:ring-offset-2 transition-opacity duration-state-change ease-state-change disabled:opacity-60"
+              className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-3.5 rounded-full bg-secondary text-on-secondary hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-strong focus-visible:ring-offset-2 transition-opacity duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <span className="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">
                 logout
@@ -411,7 +500,9 @@ export function CheckInPage() {
                 {currentStatus === 'in'
                   ? 'In Building'
                   : currentStatus === 'left'
-                    ? 'Left Building'
+                    ? isForceSignedOut
+                      ? 'Force Signed Out'
+                      : 'Left Building'
                     : currentStatus === 'absent'
                       ? 'Absence Reported'
                       : 'Not Checked In'}
@@ -423,7 +514,7 @@ export function CheckInPage() {
               <span className="font-mono text-mono-md tabular-nums text-on-surface">{leftText}</span>
             </div>
 
-            {currentStatus === 'in' && (
+            {canCheckOut && (
               <button
                 type="button"
                 disabled={submitting}
@@ -570,6 +661,12 @@ export function CheckInPage() {
               </span>
             </div>
           </div>
+
+          {isForceSignedOut && (
+            <p className="font-body text-body-sm text-on-surface border-t border-outline pt-gutter-sm">
+              Automatically force signed out at 6:00 PM (time capped at 5:30 PM because you did not check out).
+            </p>
+          )}
         </article>
       </main>
     </div>

@@ -7,8 +7,10 @@ import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import {
   adminCheckOutMember,
+  autoForceSignOutExpired,
   ensureDailyCode,
   formatMethodLabel,
+  normalizeAttendanceRecord,
   rotateDailyCode,
   signOutAdmin,
   subscribeAbsences,
@@ -22,7 +24,9 @@ import {
   formatShortDate,
   formatSpacedPin,
   formatTime,
+  getMeetingWindow,
   getTimeUntilMidnight,
+  MEETING_SCHEDULE_LABEL,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import type {
@@ -33,7 +37,7 @@ import type {
   TeamMember,
 } from '../types/attendance';
 
-type FilterStatus = 'all' | 'in' | 'left' | 'absent';
+type FilterStatus = 'all' | 'in' | 'left' | 'forced' | 'absent';
 
 interface MergedLogRow {
   id: string;
@@ -41,6 +45,7 @@ interface MergedLogRow {
   memberName: string;
   subteam: string;
   status: AttendanceStatus;
+  forceSignedOut: boolean;
   enteredAt: number | null;
   leftAt: number | null;
   methodText: string;
@@ -57,7 +62,7 @@ export function AdminDashboardPage() {
   const [qrSvg, setQrSvg] = useState<string>('');
   const [rotating, setRotating] = useState(false);
 
-  const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [rawRecords, setRawRecords] = useState<AttendanceRecord[]>([]);
   const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
   const [members, setMembers] = useState<TeamMember[]>([]);
 
@@ -106,7 +111,7 @@ export function AdminDashboardPage() {
 
   useEffect(() => {
     if (!admin) return;
-    const unsubAtt = subscribeAttendanceForDate(selectedDate, setRecords);
+    const unsubAtt = subscribeAttendanceForDate(selectedDate, setRawRecords);
     const unsubAbs = subscribeAbsences(setAbsences);
     const unsubMem = subscribeMembers(setMembers);
     return () => {
@@ -120,23 +125,37 @@ export function AdminDashboardPage() {
     const id = window.setInterval(() => {
       setNowMs(Date.now());
       setCountdown(getTimeUntilMidnight());
-    }, 30000);
+    }, 15000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Persist 5:30 PM force sign-outs to Firestore/Demo store automatically
+  useEffect(() => {
+    if (!admin || rawRecords.length === 0) return;
+    autoForceSignOutExpired(selectedDate, rawRecords, nowMs).catch(() => {});
+  }, [admin, selectedDate, rawRecords, nowMs]);
+
+  const records = useMemo(
+    () => rawRecords.map((r) => normalizeAttendanceRecord(r, nowMs)),
+    [rawRecords, nowMs]
+  );
 
   const mergedRows = useMemo<MergedLogRow[]>(() => {
     const map = new Map<string, MergedLogRow>();
 
     for (const r of records) {
+      const baseMethod = formatMethodLabel(r.method);
+      const isForced = Boolean(r.status === 'left' && r.forceSignedOut);
       map.set(r.memberKey, {
         id: r.id,
         memberKey: r.memberKey,
         memberName: r.memberName,
         subteam: r.subteam,
         status: r.status,
+        forceSignedOut: isForced,
         enteredAt: r.enteredAt,
         leftAt: r.leftAt,
-        methodText: formatMethodLabel(r.method),
+        methodText: isForced ? `${baseMethod} · Force sign-out (6:00 PM)` : baseMethod,
         rawRecord: r,
       });
     }
@@ -150,6 +169,7 @@ export function AdminDashboardPage() {
           memberName: a.memberName,
           subteam: a.subteam,
           status: 'absent',
+          forceSignedOut: false,
           enteredAt: null,
           leftAt: null,
           methodText: a.note ? `Absence (${a.reason}: ${a.note})` : `Absence (${a.reason})`,
@@ -164,16 +184,20 @@ export function AdminDashboardPage() {
   const stats = useMemo(() => {
     let inBuilding = 0;
     let checkedOut = 0;
+    let forceSignedOutCount = 0;
     let absent = 0;
     for (const row of mergedRows) {
       if (row.status === 'in') inBuilding++;
-      else if (row.status === 'left') checkedOut++;
-      else if (row.status === 'absent') absent++;
+      else if (row.status === 'left') {
+        checkedOut++;
+        if (row.forceSignedOut) forceSignedOutCount++;
+      } else if (row.status === 'absent') absent++;
     }
     const total = Math.max(1, mergedRows.length, members.length);
     return {
       inBuilding,
       checkedOut,
+      forceSignedOutCount,
       absent,
       totalAccounted: mergedRows.length,
       inPct: Math.min(100, Math.round((inBuilding / total) * 100)),
@@ -185,7 +209,12 @@ export function AdminDashboardPage() {
   const visibleRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return mergedRows.filter((row) => {
-      const statusOk = statusFilter === 'all' || row.status === statusFilter;
+      const statusOk =
+        statusFilter === 'all'
+          ? true
+          : statusFilter === 'forced'
+            ? row.status === 'left' && row.forceSignedOut
+            : row.status === statusFilter;
       const searchOk =
         !q ||
         row.memberName.toLowerCase().includes(q) ||
@@ -204,6 +233,11 @@ export function AdminDashboardPage() {
       setRotating(false);
     }
   };
+
+  const cappedNowMs = useMemo(
+    () => Math.min(nowMs, getMeetingWindow(selectedDate).endMs),
+    [nowMs, selectedDate]
+  );
 
   const handleExportCsv = () => {
     const escapeCsv = (val: string) => `"${val.replace(/"/g, '""')}"`;
@@ -225,10 +259,16 @@ export function AdminDashboardPage() {
           selectedDate,
           row.memberName,
           row.subteam,
-          row.status === 'in' ? 'In Building' : row.status === 'left' ? 'Left' : 'Absent',
+          row.status === 'in'
+            ? 'In Building'
+            : row.status === 'left'
+              ? row.forceSignedOut
+                ? 'Force Signed Out'
+                : 'Left'
+              : 'Absent',
           formatTime(row.enteredAt),
           formatTime(row.leftAt),
-          formatDuration(row.enteredAt, row.leftAt, nowMs),
+          formatDuration(row.enteredAt, row.leftAt, cappedNowMs),
           row.methodText,
         ]
           .map(escapeCsv)
@@ -349,7 +389,7 @@ export function AdminDashboardPage() {
               <div className="flex flex-col gap-gutter-xs">
                 <h1 className="font-title text-title-lg text-on-surface">Today’s Check-In Code</h1>
                 <p className="font-body text-body-sm text-on-surface-variant">
-                  Display at the shop entrance for in-person member verification.
+                  {MEETING_SCHEDULE_LABEL} · Auto force sign-out at 6:00 PM (time capped at 5:30 PM).
                 </p>
               </div>
               <span className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-surface-canvas border border-outline text-on-surface-variant">
@@ -382,7 +422,7 @@ export function AdminDashboardPage() {
                   {dailyCode ? formatSpacedPin(dailyCode.pin) : '--- ---'}
                 </div>
                 <span className="font-body text-body-sm text-on-surface-variant">
-                  Valid for {formatDisplayDate(todayKey)} Build Meeting
+                  {formatDisplayDate(todayKey)} · Check-in window 3:15 PM – 5:30 PM
                 </span>
               </div>
             </div>
@@ -436,9 +476,16 @@ export function AdminDashboardPage() {
 
             <article className="bg-surface border border-outline rounded-lg p-gutter-md flex flex-col justify-between gap-gutter-sm">
               <div className="flex items-center justify-between gap-gutter-sm">
-                <span className="font-label text-label-md text-on-surface-variant">
-                  Checked Out Today
-                </span>
+                <div className="flex flex-col">
+                  <span className="font-label text-label-md text-on-surface-variant">
+                    Checked Out Today
+                  </span>
+                  {stats.forceSignedOutCount > 0 && (
+                    <span className="font-body text-body-sm text-on-surface-variant">
+                      {stats.forceSignedOutCount} force signed out at 6:00 PM
+                    </span>
+                  )}
+                </div>
                 <span className="font-mono text-headline-lg tabular-nums text-on-surface">
                   {stats.checkedOut}
                 </span>
@@ -521,6 +568,7 @@ export function AdminDashboardPage() {
                     { key: 'all', label: 'All' },
                     { key: 'in', label: 'In Building' },
                     { key: 'left', label: 'Left' },
+                    { key: 'forced', label: 'Force Out' },
                     { key: 'absent', label: 'Absent' },
                   ] as const
                 ).map((item) => {
@@ -620,7 +668,11 @@ export function AdminDashboardPage() {
                         </span>
                       </td>
                       <td className="py-3.5 px-gutter-md">
-                        <StatusBadge status={row.status} compact />
+                        <StatusBadge
+                          status={row.status}
+                          forceSignedOut={row.forceSignedOut}
+                          compact
+                        />
                       </td>
                       <td className="py-3.5 px-gutter-md">
                         <span
@@ -650,7 +702,7 @@ export function AdminDashboardPage() {
                                 : 'text-on-surface-variant'
                           }`}
                         >
-                          {formatDuration(row.enteredAt, row.leftAt, nowMs)}
+                          {formatDuration(row.enteredAt, row.leftAt, cappedNowMs)}
                         </span>
                       </td>
                       <td className="py-3.5 px-gutter-md sm:px-gutter-lg">

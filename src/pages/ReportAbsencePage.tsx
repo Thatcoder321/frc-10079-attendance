@@ -9,7 +9,11 @@ import {
 } from '../lib/attendanceService';
 import {
   formatShortDate,
+  getFollowingMeetingDateKey,
   getNextMeetingDateKey,
+  getUpcomingMeetingDateKey,
+  isMeetingDay,
+  MEETING_SCHEDULE_LABEL,
   slugifyMemberKey,
   useCurrentDateKey,
 } from '../lib/dateUtils';
@@ -25,14 +29,19 @@ const REASON_OPTIONS = [
 
 export function ReportAbsencePage() {
   const todayKey = useCurrentDateKey();
-  const nextMeetingKey = useMemo(() => getNextMeetingDateKey(), [todayKey]);
+  const todayIsMeeting = useMemo(() => isMeetingDay(todayKey), [todayKey]);
+  const upcomingMeetingKey = useMemo(() => getUpcomingMeetingDateKey(), [todayKey]);
+  const nextMeetingKey = useMemo(
+    () => (todayIsMeeting ? getNextMeetingDateKey() : getFollowingMeetingDateKey(upcomingMeetingKey)),
+    [todayIsMeeting, todayKey, upcomingMeetingKey]
+  );
 
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
 
   const [memberInput, setMemberInput] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [meetingDate, setMeetingDate] = useState(todayKey);
+  const [meetingDate, setMeetingDate] = useState(upcomingMeetingKey);
   const [reason, setReason] = useState('Academics / Exam');
   const [note, setNote] = useState('');
 
@@ -77,6 +86,11 @@ export function ReportAbsencePage() {
     return members.find((m) => m.name.toLowerCase() === clean) ?? null;
   }, [memberInput, members]);
 
+  const selectedDateIsMeeting = useMemo(
+    () => Boolean(meetingDate && isMeetingDay(meetingDate)),
+    [meetingDate]
+  );
+
   const upcomingAbsences = useMemo(() => {
     const futureOrToday = absences.filter((a) => a.date >= todayKey);
     if (showAllUpcoming || !memberInput.trim()) {
@@ -92,6 +106,14 @@ export function ReportAbsencePage() {
 
     if (!memberInput.trim()) {
       setFeedback({ type: 'error', message: 'Please select or enter your name.' });
+      return;
+    }
+
+    if (!isMeetingDay(meetingDate)) {
+      setFeedback({
+        type: 'error',
+        message: 'Meetings are only held on Mondays and Thursdays. Please select a Monday or Thursday.',
+      });
       return;
     }
 
@@ -129,7 +151,7 @@ export function ReportAbsencePage() {
           <header className="flex flex-col gap-gutter-xs">
             <h1 className="font-headline text-headline-lg text-on-surface">Report an Absence</h1>
             <p className="font-body text-body-md text-on-surface-variant text-pretty">
-              Let mentors and leads know ahead of time if you can’t make a meeting.
+              Let mentors and leads know ahead of time if you can’t make a Monday or Thursday meeting.
             </p>
           </header>
 
@@ -193,7 +215,7 @@ export function ReportAbsencePage() {
               )}
             </div>
 
-            {/* Meeting Date (Date Picker + Today / Next Meeting Quick-Select Pills) */}
+            {/* Meeting Date (Date Picker + Monday/Thursday Quick-Select Pills) */}
             <div className="flex flex-col gap-gutter-sm">
               <label htmlFor="absence-date-input" className="font-label text-label-md text-on-surface">
                 Meeting Date
@@ -207,18 +229,39 @@ export function ReportAbsencePage() {
                 onChange={(e) => setMeetingDate(e.target.value)}
                 className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong font-mono text-mono-md tabular-nums text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change"
               />
+              <span className="font-body text-body-sm text-on-surface-variant">
+                Meetings are held {MEETING_SCHEDULE_LABEL}.
+              </span>
+
+              {!selectedDateIsMeeting && meetingDate && (
+                <div
+                  role="alert"
+                  className="rounded-md bg-surface-canvas border border-outline-strong px-gutter-md py-2.5 flex items-center gap-gutter-sm"
+                >
+                  <span className="material-symbols-outlined text-[18px] text-on-surface shrink-0" aria-hidden="true">
+                    event_busy
+                  </span>
+                  <span className="font-body text-body-sm text-on-surface">
+                    Meetings are only held on Mondays and Thursdays. Please select a Monday or Thursday.
+                  </span>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center gap-gutter-sm">
                 <button
                   type="button"
-                  onClick={() => setMeetingDate(todayKey)}
+                  onClick={() => setMeetingDate(upcomingMeetingKey)}
                   className={
-                    meetingDate === todayKey
+                    meetingDate === upcomingMeetingKey
                       ? 'inline-flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded-full bg-primary-container text-on-primary-container border border-primary transition-colors duration-state-change'
                       : 'inline-flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong transition-colors duration-state-change'
                   }
                 >
-                  <span className="font-label text-label-sm">Today</span>
+                  <span className="font-label text-label-sm">
+                    {todayIsMeeting && upcomingMeetingKey === todayKey
+                      ? `Today (${formatShortDate(upcomingMeetingKey).replace('Today, ', '')})`
+                      : `Next Meeting (${formatShortDate(upcomingMeetingKey)})`}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -230,7 +273,9 @@ export function ReportAbsencePage() {
                   }
                 >
                   <span className="font-label text-label-sm">
-                    Next Meeting ({formatShortDate(nextMeetingKey)})
+                    {todayIsMeeting
+                      ? `Next Meeting (${formatShortDate(nextMeetingKey)})`
+                      : `Following Meeting (${formatShortDate(nextMeetingKey)})`}
                   </span>
                 </button>
               </div>
@@ -294,8 +339,8 @@ export function ReportAbsencePage() {
             <footer className="flex items-center justify-end pt-gutter-sm border-t border-outline">
               <button
                 type="submit"
-                disabled={submitting}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-3.5 rounded-full bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change disabled:opacity-60"
+                disabled={submitting || !selectedDateIsMeeting}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-3.5 rounded-full bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <span className="font-label text-label-lg">
                   {submitting ? 'Submitting...' : 'Submit Absence'}

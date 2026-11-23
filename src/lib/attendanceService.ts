@@ -1,5 +1,6 @@
 import {
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -21,7 +22,10 @@ import {
   generateQrToken,
   generateSixDigitPin,
   getLocalDateKey,
+  getMeetingSessionState,
+  getMeetingWindow,
   getNextMeetingDateKey,
+  isMeetingDay,
   slugifyMemberKey,
 } from './dateUtils';
 import { auth, db, googleProvider, isFirebaseConfigured } from './firebase';
@@ -256,6 +260,28 @@ export function subscribeAuth(cb: (admin: AdminUser | null, loading: boolean) =>
   });
 }
 
+function mapAuthErrorMessage(err: unknown, fallback: string): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code)
+      : '';
+
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Invalid email or password. If you haven’t set a password yet, use "Forgot password?" below.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Please wait a few minutes and try again.';
+    case 'auth/user-disabled':
+      return 'This admin account has been disabled. Contact a team lead.';
+    default:
+      return err instanceof Error ? err.message : fallback;
+  }
+}
+
 export async function signInWithEmail(email: string, password: string): Promise<AdminUser> {
   if (!isFirebaseConfigured || !auth) {
     const store = readDemoStore();
@@ -270,8 +296,29 @@ export async function signInWithEmail(email: string, password: string): Promise<
     return admin;
   }
 
-  const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-  return verifyFirebaseAdmin(cred.user);
+  try {
+    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    return await verifyFirebaseAdmin(cred.user);
+  } catch (err: unknown) {
+    throw new Error(mapAuthErrorMessage(err, 'Sign-in failed. Check your credentials.'));
+  }
+}
+
+export async function sendAdminPasswordReset(email: string): Promise<void> {
+  const cleanEmail = email.trim();
+  if (!cleanEmail) {
+    throw new Error('Please enter your admin email address.');
+  }
+
+  if (!isFirebaseConfigured || !auth) {
+    return;
+  }
+
+  try {
+    await sendPasswordResetEmail(auth, cleanEmail);
+  } catch (err: unknown) {
+    throw new Error(mapAuthErrorMessage(err, 'Unable to send password reset email.'));
+  }
 }
 
 export async function signInWithGoogle(): Promise<AdminUser> {
@@ -463,8 +510,77 @@ export async function removeMember(memberId: string): Promise<void> {
 }
 
 // ============================================================================
-// Attendance (Entering & Leaving Building)
+// Attendance (Entering & Leaving Building + 6:00 PM Auto Force Sign-Out)
 // ============================================================================
+export function normalizeAttendanceRecord(
+  record: AttendanceRecord,
+  nowMs: number = Date.now()
+): AttendanceRecord {
+  if (record.status !== 'in') {
+    return record;
+  }
+  const { endMs, forceSignOutMs } = getMeetingWindow(record.date);
+  if (nowMs >= forceSignOutMs) {
+    return {
+      ...record,
+      status: 'left',
+      leftAt: endMs, // Cap counted time at 5:30 PM
+      forceSignedOut: true,
+    };
+  }
+  return record;
+}
+
+export async function autoForceSignOutExpired(
+  dateKey: string,
+  rawRecords: AttendanceRecord[],
+  nowMs: number = Date.now()
+): Promise<number> {
+  const { endMs, forceSignOutMs } = getMeetingWindow(dateKey);
+  if (nowMs < forceSignOutMs) return 0;
+
+  const expired = rawRecords.filter((r) => r.status === 'in' && r.date === dateKey);
+  if (expired.length === 0) return 0;
+
+  const updatedAt = Date.now();
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    let changed = false;
+    for (const rec of expired) {
+      const current = store.attendance[rec.id];
+      if (current && current.status === 'in') {
+        store.attendance[rec.id] = {
+          ...current,
+          status: 'left',
+          leftAt: endMs,
+          forceSignedOut: true,
+          updatedAt,
+        };
+        changed = true;
+      }
+    }
+    if (changed) writeDemoStore(store);
+    return expired.length;
+  }
+
+  const batch = writeBatch(db);
+  for (const rec of expired) {
+    batch.set(
+      doc(db, 'attendance', rec.id),
+      {
+        status: 'left',
+        leftAt: endMs,
+        forceSignedOut: true,
+        updatedAt,
+      },
+      { merge: true }
+    );
+  }
+  await batch.commit();
+  return expired.length;
+}
+
 export function subscribeAttendanceForDate(
   dateKey: string,
   cb: (records: AttendanceRecord[]) => void
@@ -524,6 +640,17 @@ export interface CheckActionInput {
 }
 
 export async function submitCheckIn(input: CheckActionInput): Promise<AttendanceRecord> {
+  const sessionState = getMeetingSessionState(input.dateKey);
+  if (sessionState === 'no-meeting') {
+    throw new Error('Meetings are only held on Mondays and Thursdays (3:15 PM – 5:30 PM).');
+  }
+  if (sessionState === 'before') {
+    throw new Error('Check-in opens at 3:15 PM on Monday and Thursday meeting days.');
+  }
+  if (sessionState === 'grace' || sessionState === 'ended') {
+    throw new Error('Today’s meeting ended at 5:30 PM. Check-in is closed.');
+  }
+
   const cleanName = input.memberName.trim();
   if (!cleanName) throw new Error('Please select or enter your name.');
   const cleanCode = input.code.trim();
@@ -554,6 +681,7 @@ export async function submitCheckIn(input: CheckActionInput): Promise<Attendance
       enteredAt: existing?.enteredAt && existing.status === 'in' ? existing.enteredAt : now,
       leftAt: null,
       method: input.method,
+      forceSignedOut: false,
       updatedAt: now,
     };
     store.attendance[docId] = record;
@@ -575,6 +703,7 @@ export async function submitCheckIn(input: CheckActionInput): Promise<Attendance
     enteredAt: existingData?.enteredAt && existingData.status === 'in' ? existingData.enteredAt : now,
     leftAt: null,
     method: input.method,
+    forceSignedOut: false,
     updatedAt: now,
     proofId,
   };
@@ -609,6 +738,19 @@ export async function submitCheckOut(input: {
   method?: 'QR' | 'PIN';
   code?: string;
 }): Promise<AttendanceRecord> {
+  const sessionState = getMeetingSessionState(input.dateKey);
+  if (sessionState === 'no-meeting') {
+    throw new Error('Meetings are only held on Mondays and Thursdays (3:15 PM – 5:30 PM).');
+  }
+  if (sessionState === 'before') {
+    throw new Error('Check-out is only available after the meeting starts at 3:15 PM.');
+  }
+  if (sessionState === 'ended') {
+    throw new Error(
+      'Check-out closed at 6:00 PM — anyone still signed in was automatically force signed out.'
+    );
+  }
+
   const cleanName = input.memberName.trim();
   if (!cleanName) throw new Error('Please select or enter your name.');
 
@@ -623,6 +765,8 @@ export async function submitCheckOut(input: {
   const memberKey = slugifyMemberKey(cleanName);
   const docId = `${input.dateKey}_${memberKey}`;
   const now = Date.now();
+  const { endMs } = getMeetingWindow(input.dateKey);
+  const leftAt = Math.min(now, endMs);
 
   if (!isFirebaseConfigured || !db) {
     const store = readDemoStore();
@@ -636,9 +780,10 @@ export async function submitCheckOut(input: {
       memberName: cleanName,
       subteam: input.subteam || existing?.subteam || 'Member',
       status: 'left',
-      enteredAt: existing?.enteredAt ?? now,
-      leftAt: now,
+      enteredAt: existing?.enteredAt ?? leftAt,
+      leftAt,
       method,
+      forceSignedOut: false,
       updatedAt: now,
     };
     store.attendance[docId] = record;
@@ -657,9 +802,10 @@ export async function submitCheckOut(input: {
     memberName: cleanName,
     subteam: input.subteam || existingData?.subteam || 'Member',
     status: 'left',
-    enteredAt: existingData?.enteredAt ?? now,
-    leftAt: now,
+    enteredAt: existingData?.enteredAt ?? leftAt,
+    leftAt,
     method: existingData?.method ?? method,
+    forceSignedOut: false,
     updatedAt: now,
     proofId,
   };
@@ -692,6 +838,8 @@ export async function adminCheckOutMember(
   record: AttendanceRecord
 ): Promise<void> {
   const now = Date.now();
+  const { endMs } = getMeetingWindow(dateKey);
+  const leftAt = Math.min(now, endMs);
   const docId = `${dateKey}_${record.memberKey}`;
 
   if (!isFirebaseConfigured || !db) {
@@ -700,7 +848,8 @@ export async function adminCheckOutMember(
       store.attendance[docId] = {
         ...store.attendance[docId],
         status: 'left',
-        leftAt: now,
+        leftAt,
+        forceSignedOut: false,
         updatedAt: now,
       };
       writeDemoStore(store);
@@ -713,7 +862,8 @@ export async function adminCheckOutMember(
     {
       ...record,
       status: 'left',
-      leftAt: now,
+      leftAt,
+      forceSignedOut: false,
       updatedAt: now,
     },
     { merge: true }
@@ -753,6 +903,9 @@ export async function submitAbsence(input: {
   const cleanName = input.memberName.trim();
   if (!cleanName) throw new Error('Please select or enter a member name.');
   if (!input.date) throw new Error('Please choose a meeting date.');
+  if (!isMeetingDay(input.date)) {
+    throw new Error('Meetings are only held on Mondays and Thursdays. Please choose a Monday or Thursday.');
+  }
 
   const memberKey = slugifyMemberKey(cleanName);
   const now = Date.now();

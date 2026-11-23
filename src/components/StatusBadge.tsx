@@ -2,11 +2,17 @@ import type { AttendanceStatus } from '../types/attendance';
 
 interface StatusBadgeProps {
   status: AttendanceStatus;
+  forceSignedOut?: boolean;
   compact?: boolean;
   labelOverride?: string;
 }
 
-export function StatusBadge({ status, compact = false, labelOverride }: StatusBadgeProps) {
+export function StatusBadge({
+  status,
+  forceSignedOut = false,
+  compact = false,
+  labelOverride,
+}: StatusBadgeProps) {
   if (status === 'in') {
     return (
       <span
@@ -22,6 +28,23 @@ export function StatusBadge({ status, compact = false, labelOverride }: StatusBa
   }
 
   if (status === 'left') {
+    if (forceSignedOut) {
+      return (
+        <span
+          role="status"
+          title="Automatically force signed out at 6:00 PM (time capped at 5:30 PM)"
+          className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-secondary text-on-secondary shrink-0"
+        >
+          <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+            schedule
+          </span>
+          <span className="font-label text-label-sm whitespace-nowrap">
+            {labelOverride || 'Force Signed Out'}
+          </span>
+        </span>
+      );
+    }
+
     return (
       <span
         role="status"

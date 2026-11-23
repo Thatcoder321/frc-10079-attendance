@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
+  sendAdminPasswordReset,
   signInDemoAdmin,
   signInWithEmail,
   signInWithGoogle,
@@ -18,11 +19,92 @@ export function AdminSignInPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  // Forgot password dialog state
+  const resetDialogRef = useRef<HTMLDialogElement>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetSubmitting, setResetSubmitting] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
   useEffect(() => {
     if (!loading && admin) {
       navigate('/admin', { replace: true });
     }
   }, [admin, loading, navigate]);
+
+  useEffect(() => {
+    const dialog = resetDialogRef.current;
+    if (!dialog) return;
+
+    if (resetOpen && !dialog.open) {
+      dialog.showModal();
+    } else if (!resetOpen && dialog.open) {
+      dialog.close();
+    }
+  }, [resetOpen]);
+
+  useEffect(() => {
+    const dialog = resetDialogRef.current;
+    if (!dialog) return;
+
+    const handleClose = () => {
+      dialog.returnValue = '';
+      setResetOpen(false);
+    };
+
+    let pressedOutside = false;
+    const isOutside = (e: PointerEvent) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      pressedOutside = isOutside(e);
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (pressedOutside && isOutside(e)) dialog.close();
+    };
+
+    dialog.addEventListener('close', handleClose);
+    dialog.addEventListener('pointerdown', onPointerDown);
+    dialog.addEventListener('pointerup', onPointerUp);
+    return () => {
+      dialog.removeEventListener('close', handleClose);
+      dialog.removeEventListener('pointerdown', onPointerDown);
+      dialog.removeEventListener('pointerup', onPointerUp);
+    };
+  }, []);
+
+  const openResetDialog = () => {
+    setResetEmail(email.trim());
+    setResetFeedback(null);
+    setResetOpen(true);
+  };
+
+  const handlePasswordReset = async (e: FormEvent) => {
+    e.preventDefault();
+    setResetFeedback(null);
+    setResetSubmitting(true);
+    try {
+      await sendAdminPasswordReset(resetEmail);
+      const target = resetEmail.trim();
+      setResetFeedback({
+        type: 'success',
+        message: isFirebaseConfigured
+          ? `If an admin account exists for ${target}, a password reset link has been sent. Check your inbox and spam folder.`
+          : `Local Demo Mode: In production, a Firebase password reset link would be sent to ${target}.`,
+      });
+    } catch (err: unknown) {
+      setResetFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Unable to send password reset email.',
+      });
+    } finally {
+      setResetSubmitting(false);
+    }
+  };
 
   const handleEmailSignIn = async (e: FormEvent) => {
     e.preventDefault();
@@ -99,8 +181,19 @@ export function AdminSignInPage() {
               />
             </label>
 
-            <label className="flex flex-col gap-gutter-xs w-full">
-              <span className="font-label text-label-md text-on-surface">Password</span>
+            <div className="flex flex-col gap-gutter-xs w-full">
+              <div className="flex items-center justify-between gap-gutter-sm">
+                <label htmlFor="admin-password" className="font-label text-label-md text-on-surface">
+                  Password
+                </label>
+                <button
+                  type="button"
+                  onClick={openResetDialog}
+                  className="text-on-primary-container hover:underline underline-offset-4 font-label text-label-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+                >
+                  Forgot password?
+                </button>
+              </div>
               <div className="relative flex items-center">
                 <input
                   id="admin-password"
@@ -125,7 +218,7 @@ export function AdminSignInPage() {
                   </span>
                 </button>
               </div>
-            </label>
+            </div>
 
             {error && (
               <div
@@ -198,6 +291,87 @@ export function AdminSignInPage() {
           </p>
         </footer>
       </div>
+
+      {/* Password Reset Modal Dialog */}
+      <dialog
+        ref={resetDialogRef}
+        aria-labelledby="reset-password-title"
+        className="m-auto w-[min(92vw,420px)] rounded-lg bg-surface text-on-surface border border-outline p-0 overflow-hidden"
+      >
+        <form onSubmit={handlePasswordReset} className="p-gutter-lg flex flex-col gap-gutter-md">
+          <header className="flex items-start justify-between gap-gutter-md">
+            <div className="flex flex-col gap-gutter-xs">
+              <h2 id="reset-password-title" className="font-title text-title-lg text-on-surface">
+                Reset Admin Password
+              </h2>
+              <p className="font-body text-body-sm text-on-surface-variant">
+                Enter your registered admin email to receive a password reset link.
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Close password reset dialog"
+              onClick={() => resetDialogRef.current?.close()}
+              className="w-8 h-8 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-hover shrink-0"
+            >
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                close
+              </span>
+            </button>
+          </header>
+
+          <label className="flex flex-col gap-gutter-xs w-full">
+            <span className="font-label text-label-md text-on-surface">Admin Email</span>
+            <input
+              id="reset-admin-email"
+              name="resetEmail"
+              type="email"
+              required
+              autoFocus
+              autoComplete="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={resetEmail}
+              onChange={(e) => setResetEmail(e.target.value)}
+              placeholder="mentor@nsd.org"
+              className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change"
+            />
+          </label>
+
+          {resetFeedback && (
+            <div
+              role={resetFeedback.type === 'error' ? 'alert' : 'status'}
+              className={`rounded-md px-gutter-md py-3 border flex items-start gap-gutter-sm ${
+                resetFeedback.type === 'success'
+                  ? 'bg-primary-container border-primary/30 text-on-primary-container'
+                  : 'bg-surface-canvas border-outline-strong text-on-surface'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[20px] shrink-0 mt-0.5" aria-hidden="true">
+                {resetFeedback.type === 'success' ? 'mark_email_read' : 'error'}
+              </span>
+              <span className="font-body text-body-sm">{resetFeedback.message}</span>
+            </div>
+          )}
+
+          <footer className="flex items-center justify-end gap-gutter-sm pt-gutter-xs">
+            <button
+              type="button"
+              onClick={() => resetDialogRef.current?.close()}
+              className="px-gutter-md py-2.5 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change"
+            >
+              {resetFeedback?.type === 'success' ? 'Done' : 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              disabled={resetSubmitting}
+              className="px-gutter-lg py-2.5 rounded-full bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors duration-state-change disabled:opacity-60"
+            >
+              {resetSubmitting ? 'Sending...' : 'Send Reset Link'}
+            </button>
+          </footer>
+        </form>
+      </dialog>
     </main>
   );
 }
