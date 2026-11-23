@@ -5,6 +5,8 @@ interface StatusBadgeProps {
   forceSignedOut?: boolean;
   compact?: boolean;
   labelOverride?: string;
+  endTimeLabel?: string;
+  forceSignOutTimeLabel?: string;
 }
 
 export function StatusBadge({
@@ -12,6 +14,8 @@ export function StatusBadge({
   forceSignedOut = false,
   compact = false,
   labelOverride,
+  endTimeLabel = '5:30 PM',
+  forceSignOutTimeLabel = '6:00 PM',
 }: StatusBadgeProps) {
   if (status === 'in') {
     return (
@@ -32,7 +36,7 @@ export function StatusBadge({
       return (
         <span
           role="status"
-          title="Automatically force signed out at 6:00 PM (time capped at 5:30 PM)"
+          title={`Automatically force signed out at ${forceSignOutTimeLabel} (time capped at ${endTimeLabel})`}
           className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-secondary text-on-secondary shrink-0"
         >
           <span className="material-symbols-outlined text-[14px]" aria-hidden="true">

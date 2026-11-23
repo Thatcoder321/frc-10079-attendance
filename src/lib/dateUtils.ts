@@ -1,18 +1,83 @@
 import { useEffect, useState } from 'react';
+import type { MeetingSchedule } from '../types/attendance';
 
-// Set to false to restore strict Mon & Thu · 3:15 PM – 5:30 PM (6:00 PM auto force sign-out)
-export const TEST_OPEN_ALL_DAY = false;
-
-export const MEETING_DAYS = [1, 4] as const; // Monday (1) & Thursday (4)
-export const MEETING_START_HOUR = 15; // 3:15 PM
-export const MEETING_START_MINUTE = 15;
-export const MEETING_END_HOUR = 17; // 5:30 PM (max counted attendance time)
-export const MEETING_END_MINUTE = 30;
-export const FORCE_SIGNOUT_HOUR = 18; // 6:00 PM (auto force sign-out cutoff)
-export const FORCE_SIGNOUT_MINUTE = 0;
-export const MEETING_SCHEDULE_LABEL = 'Mon & Thu · 3:15 PM – 5:30 PM';
+export const DEFAULT_MEETING_SCHEDULE: MeetingSchedule = {
+  meetingDays: [1, 4], // Monday (1) & Thursday (4)
+  startTime: '15:15', // 3:15 PM
+  endTime: '17:30', // 5:30 PM (max counted attendance time)
+  forceSignOutTime: '18:00', // 6:00 PM (auto force sign-out cutoff)
+  openAllDayOverride: false,
+};
 
 export type MeetingSessionState = 'no-meeting' | 'before' | 'active' | 'grace' | 'ended';
+
+const SHORT_DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const LONG_PLURAL_DAY_NAMES = [
+  'Sundays',
+  'Mondays',
+  'Tuesdays',
+  'Wednesdays',
+  'Thursdays',
+  'Fridays',
+  'Saturdays',
+] as const;
+
+export function parseTimeHHMM(
+  hhmm: string | undefined,
+  fallbackH: number,
+  fallbackM: number
+): { hours: number; minutes: number } {
+  if (!hhmm || !/^\d{1,2}:\d{2}$/.test(hhmm.trim())) {
+    return { hours: fallbackH, minutes: fallbackM };
+  }
+  const [hStr, mStr] = hhmm.trim().split(':');
+  const hours = Number(hStr);
+  const minutes = Number(mStr);
+  if (
+    Number.isNaN(hours) ||
+    Number.isNaN(minutes) ||
+    hours < 0 ||
+    hours > 23 ||
+    minutes < 0 ||
+    minutes > 59
+  ) {
+    return { hours: fallbackH, minutes: fallbackM };
+  }
+  return { hours, minutes };
+}
+
+export function timeToMinutes(hhmm: string): number {
+  const { hours, minutes } = parseTimeHHMM(hhmm, 0, 0);
+  return hours * 60 + minutes;
+}
+
+export function formatTimeHHMM(hhmm: string): string {
+  const { hours, minutes } = parseTimeHHMM(hhmm, 15, 15);
+  const d = new Date(2026, 0, 1, hours, minutes, 0, 0);
+  return d.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+export function normalizeMeetingDays(days: number[] | undefined): number[] {
+  const valid = Array.from(
+    new Set((days ?? []).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))
+  ).sort((a, b) => a - b);
+  return valid.length > 0 ? valid : [...DEFAULT_MEETING_SCHEDULE.meetingDays];
+}
+
+export function formatMeetingDays(days: number[] | undefined, long: boolean = false): string {
+  const clean = normalizeMeetingDays(days);
+  const labels = clean.map((d) => (long ? LONG_PLURAL_DAY_NAMES[d] : SHORT_DAY_NAMES[d]));
+  if (labels.length === 1) return labels[0];
+  if (labels.length === 2) return long ? `${labels[0]} and ${labels[1]}` : `${labels[0]} & ${labels[1]}`;
+  return `${labels.slice(0, -1).join(', ')}${long ? ', and ' : ' & '}${labels[labels.length - 1]}`;
+}
+
+export function formatMeetingScheduleLabel(schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE): string {
+  return `${formatMeetingDays(schedule.meetingDays)} · ${formatTimeHHMM(schedule.startTime)} – ${formatTimeHHMM(schedule.endTime)}`;
+}
 
 export function getLocalDateKey(date: Date = new Date()): string {
   const year = date.getFullYear();
@@ -26,18 +91,24 @@ export function parseDateKey(dateKey: string): Date {
   return new Date(y, (m || 1) - 1, d || 1, 12, 0, 0);
 }
 
-export function isMeetingDay(dateKey: string): boolean {
+export function isMeetingDay(
+  dateKey: string,
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
+): boolean {
   const day = parseDateKey(dateKey).getDay();
-  return day === 1 || day === 4;
+  return normalizeMeetingDays(schedule.meetingDays).includes(day);
 }
 
-export function getMeetingWindow(dateKey: string): {
+export function getMeetingWindow(
+  dateKey: string,
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
+): {
   startMs: number;
   endMs: number;
   forceSignOutMs: number;
 } {
   const [y, m, d] = dateKey.split('-').map(Number);
-  if (TEST_OPEN_ALL_DAY) {
+  if (schedule.openAllDayOverride) {
     const start = new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0);
     const end = new Date(y, (m || 1) - 1, d || 1, 23, 59, 0, 0);
     const forceSignOut = new Date(y, (m || 1) - 1, d || 1, 23, 59, 59, 999);
@@ -47,32 +118,38 @@ export function getMeetingWindow(dateKey: string): {
       forceSignOutMs: forceSignOut.getTime(),
     };
   }
-  const start = new Date(y, (m || 1) - 1, d || 1, MEETING_START_HOUR, MEETING_START_MINUTE, 0, 0);
-  const end = new Date(y, (m || 1) - 1, d || 1, MEETING_END_HOUR, MEETING_END_MINUTE, 0, 0);
+
+  const startParsed = parseTimeHHMM(schedule.startTime, 15, 15);
+  const endParsed = parseTimeHHMM(schedule.endTime, 17, 30);
+  const forceParsed = parseTimeHHMM(schedule.forceSignOutTime, 18, 0);
+
+  const start = new Date(y, (m || 1) - 1, d || 1, startParsed.hours, startParsed.minutes, 0, 0);
+  const end = new Date(y, (m || 1) - 1, d || 1, endParsed.hours, endParsed.minutes, 0, 0);
   const forceSignOut = new Date(
     y,
     (m || 1) - 1,
     d || 1,
-    FORCE_SIGNOUT_HOUR,
-    FORCE_SIGNOUT_MINUTE,
+    forceParsed.hours,
+    forceParsed.minutes,
     0,
     0
   );
   return {
     startMs: start.getTime(),
     endMs: end.getTime(),
-    forceSignOutMs: forceSignOut.getTime(),
+    forceSignOutMs: Math.max(end.getTime(), forceSignOut.getTime()),
   };
 }
 
 export function getMeetingSessionState(
   dateKey: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
 ): MeetingSessionState {
-  if (!TEST_OPEN_ALL_DAY && !isMeetingDay(dateKey)) {
+  if (!schedule.openAllDayOverride && !isMeetingDay(dateKey, schedule)) {
     return 'no-meeting';
   }
-  const { startMs, endMs, forceSignOutMs } = getMeetingWindow(dateKey);
+  const { startMs, endMs, forceSignOutMs } = getMeetingWindow(dateKey, schedule);
   const nowMs = now.getTime();
   if (nowMs < startMs) return 'before';
   if (nowMs <= endMs) return 'active';
@@ -106,33 +183,44 @@ export function formatShortDate(dateKey: string): string {
   });
 }
 
-/** Returns the next Monday or Thursday strictly after `fromDate`. */
-export function getNextMeetingDateKey(fromDate: Date = new Date()): string {
+/** Returns the next scheduled meeting day strictly after `fromDate`. */
+export function getNextMeetingDateKey(
+  fromDate: Date = new Date(),
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
+): string {
+  const meetingDays = new Set(normalizeMeetingDays(schedule.meetingDays));
   const cursor = new Date(fromDate);
   for (let i = 1; i <= 7; i++) {
     cursor.setDate(cursor.getDate() + 1);
-    const day = cursor.getDay();
-    if (day === 1 || day === 4) {
+    if (meetingDays.has(cursor.getDay())) {
       return getLocalDateKey(cursor);
     }
   }
-  cursor.setDate(fromDate.getDate() + 3);
+  cursor.setDate(fromDate.getDate() + 1);
   return getLocalDateKey(cursor);
 }
 
-/** Returns today if today is Mon/Thu and not yet past 5:30 PM; otherwise the next Mon/Thu. */
-export function getUpcomingMeetingDateKey(fromDate: Date = new Date()): string {
+/** Returns today if today is a meeting day and not yet past force sign-out; otherwise the next meeting day. */
+export function getUpcomingMeetingDateKey(
+  fromDate: Date = new Date(),
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
+): string {
   const todayKey = getLocalDateKey(fromDate);
-  const state = getMeetingSessionState(todayKey, fromDate);
-  if (state === 'before' || state === 'active') {
-    return todayKey;
+  if (isMeetingDay(todayKey, schedule)) {
+    const state = getMeetingSessionState(todayKey, fromDate, schedule);
+    if (state === 'before' || state === 'active' || state === 'grace') {
+      return todayKey;
+    }
   }
-  return getNextMeetingDateKey(fromDate);
+  return getNextMeetingDateKey(fromDate, schedule);
 }
 
-/** Returns the next Monday or Thursday strictly after `dateKey`. */
-export function getFollowingMeetingDateKey(dateKey: string): string {
-  return getNextMeetingDateKey(parseDateKey(dateKey));
+/** Returns the next meeting day strictly after `dateKey`. */
+export function getFollowingMeetingDateKey(
+  dateKey: string,
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
+): string {
+  return getNextMeetingDateKey(parseDateKey(dateKey), schedule);
 }
 
 export function formatTime(ms: number | null): string {

@@ -15,16 +15,18 @@ import {
   subscribeAttendanceForDate,
   subscribeMembers,
 } from '../lib/attendanceService';
+import { useSchedule } from '../context/ScheduleContext';
 import {
   formatDisplayDate,
   formatDuration,
+  formatMeetingDays,
+  formatMeetingScheduleLabel,
   formatTime,
+  formatTimeHHMM,
   getMeetingSessionState,
   getMeetingWindow,
   getNextMeetingDateKey,
   getTimeUntilMidnight,
-  MEETING_SCHEDULE_LABEL,
-  TEST_OPEN_ALL_DAY,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import { isFirebaseConfigured } from '../lib/firebase';
@@ -34,6 +36,7 @@ import type { AbsenceRecord, AttendanceRecord, AttendanceStatus, TeamMember } fr
 
 export function CheckInPage() {
   const todayKey = useCurrentDateKey();
+  const { schedule } = useSchedule();
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [rawRecords, setRawRecords] = useState<AttendanceRecord[]>([]);
   const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
@@ -119,23 +122,23 @@ export function CheckInPage() {
   // Automatically persist force sign-outs in Local Demo Mode
   useEffect(() => {
     if (!isFirebaseConfigured && rawRecords.length > 0) {
-      autoForceSignOutExpired(todayKey, rawRecords, nowMs).catch(() => {});
+      autoForceSignOutExpired(todayKey, rawRecords, nowMs, schedule).catch(() => {});
     }
-  }, [todayKey, rawRecords, nowMs]);
+  }, [todayKey, rawRecords, nowMs, schedule]);
 
   const records = useMemo(
-    () => rawRecords.map((r) => normalizeAttendanceRecord(r, nowMs)),
-    [rawRecords, nowMs]
+    () => rawRecords.map((r) => normalizeAttendanceRecord(r, nowMs, schedule)),
+    [rawRecords, nowMs, schedule]
   );
 
   const sessionState = useMemo(
-    () => getMeetingSessionState(todayKey, new Date(nowMs)),
-    [todayKey, nowMs]
+    () => getMeetingSessionState(todayKey, new Date(nowMs), schedule),
+    [todayKey, nowMs, schedule]
   );
 
   const nextMeetingLabel = useMemo(
-    () => formatDisplayDate(getNextMeetingDateKey(new Date(nowMs))),
-    [nowMs]
+    () => formatDisplayDate(getNextMeetingDateKey(new Date(nowMs), schedule)),
+    [nowMs, schedule]
   );
 
   const typedMatch = useMemo(() => {
@@ -212,12 +215,18 @@ export function CheckInPage() {
   const isForceSignedOut = Boolean(memberRecord?.status === 'left' && memberRecord?.forceSignedOut);
   const enteredText = formatTime(memberRecord?.enteredAt ?? null);
   const leftText = formatTime(memberRecord?.leftAt ?? null);
-  const cappedNowMs = Math.min(nowMs, getMeetingWindow(todayKey).endMs);
+  const cappedNowMs = Math.min(nowMs, getMeetingWindow(todayKey, schedule).endMs);
   const durationText = formatDuration(
     memberRecord?.enteredAt ?? null,
     memberRecord?.leftAt ?? null,
     cappedNowMs
   );
+
+  const startLabel = formatTimeHHMM(schedule.startTime);
+  const endLabel = formatTimeHHMM(schedule.endTime);
+  const forceLabel = formatTimeHHMM(schedule.forceSignOutTime);
+  const daysLong = formatMeetingDays(schedule.meetingDays, true);
+  const scheduleLabel = formatMeetingScheduleLabel(schedule);
 
   const getActiveCode = () => {
     return verifyMode === 'qr' ? scannedToken : pinCode;
@@ -260,6 +269,7 @@ export function CheckInPage() {
         subteam: '',
         method: verifyMode === 'qr' ? 'QR' : 'PIN',
         code,
+        schedule,
       });
       setFeedback({
         type: 'success',
@@ -315,6 +325,7 @@ export function CheckInPage() {
         subteam: '',
         method: verifyMode === 'qr' ? 'QR' : 'PIN',
         code: activeCode,
+        schedule,
       });
       setFeedback({
         type: 'success',
@@ -345,22 +356,22 @@ export function CheckInPage() {
     sessionState === 'active'
       ? 'Live Session'
       : sessionState === 'before'
-        ? 'Opens at 3:15 PM'
+        ? `Opens at ${startLabel}`
         : sessionState === 'grace'
-          ? 'Sign-Out Window · Until 6:00 PM'
+          ? `Sign-Out Window · Until ${forceLabel}`
           : sessionState === 'ended'
             ? 'Force Sign-Out Complete'
             : 'No Meeting Today';
 
   const scheduleNotice =
     sessionState === 'no-meeting'
-      ? `No meeting scheduled today. Build meetings are held Mondays & Thursdays from 3:15 PM to 5:30 PM. Next meeting: ${nextMeetingLabel}.`
+      ? `No meeting scheduled today. Build meetings are held on ${daysLong} from ${startLabel} to ${endLabel}. Next meeting: ${nextMeetingLabel}.`
       : sessionState === 'before'
-        ? 'Check-in opens at 3:15 PM today (counted until 5:30 PM; auto force sign-out runs at 6:00 PM).'
+        ? `Check-in opens at ${startLabel} today (counted until ${endLabel}; auto force sign-out runs at ${forceLabel}).`
         : sessionState === 'grace'
-          ? 'Meeting ended at 5:30 PM. Check-in is closed, but you have until 6:00 PM to sign out (time is capped at 5:30 PM) before an automatic force sign-out.'
+          ? `Meeting ended at ${endLabel}. Check-in is closed, but you have until ${forceLabel} to sign out (time is capped at ${endLabel}) before an automatic force sign-out.`
           : sessionState === 'ended'
-            ? 'Sign-out window closed at 6:00 PM. Anyone who did not check out was automatically force signed out (time capped at 5:30 PM).'
+            ? `Sign-out window closed at ${forceLabel}. Anyone who did not check out was automatically force signed out (time capped at ${endLabel}).`
             : null;
 
   return (
@@ -397,9 +408,9 @@ export function CheckInPage() {
               )}
             </div>
             <p className="font-body text-body-sm text-on-surface-variant">
-              {TEST_OPEN_ALL_DAY
-                ? `Testing Mode: Check-in open 12:00 AM – 11:59 PM · Code resets in ${midnightCountdown}`
-                : `Meetings: ${MEETING_SCHEDULE_LABEL} · Auto force sign-out at 6:00 PM · Code resets in ${midnightCountdown}`}
+              {schedule.openAllDayOverride
+                ? `Open All Day Override: 12:00 AM – 11:59 PM · Code resets in ${midnightCountdown}`
+                : `Meetings: ${scheduleLabel} · Auto force sign-out at ${forceLabel} · Code resets in ${midnightCountdown}`}
             </p>
           </div>
         </section>
@@ -413,7 +424,12 @@ export function CheckInPage() {
                 Select your name to log when you enter or leave the building.
               </p>
             </div>
-            <StatusBadge status={currentStatus} forceSignedOut={isForceSignedOut} />
+            <StatusBadge
+              status={currentStatus}
+              forceSignedOut={isForceSignedOut}
+              endTimeLabel={endLabel}
+              forceSignOutTimeLabel={forceLabel}
+            />
           </header>
 
           {scheduleNotice && (
@@ -813,7 +829,7 @@ export function CheckInPage() {
 
           {isForceSignedOut && (
             <p className="font-body text-body-sm text-on-surface border-t border-outline pt-gutter-sm">
-              Automatically force signed out at 6:00 PM (time capped at 5:30 PM because you did not check out).
+              Automatically force signed out at {forceLabel} (time capped at {endLabel} because you did not check out).
             </p>
           )}
         </article>

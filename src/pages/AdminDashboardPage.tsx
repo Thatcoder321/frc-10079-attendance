@@ -6,8 +6,10 @@ import {
   type CheckInFullscreenHandle,
 } from '../components/CheckInFullscreenDialog';
 import { RosterDialog } from '../components/RosterDialog';
+import { ScheduleDialog } from '../components/ScheduleDialog';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
+import { useSchedule } from '../context/ScheduleContext';
 import {
   adminCheckOutMember,
   autoForceSignOutExpired,
@@ -26,13 +28,13 @@ import {
 import {
   formatDisplayDate,
   formatDuration,
+  formatMeetingScheduleLabel,
   formatShortDate,
   formatSpacedPin,
   formatTime,
+  formatTimeHHMM,
   getMeetingWindow,
   getTimeUntilMidnight,
-  MEETING_SCHEDULE_LABEL,
-  TEST_OPEN_ALL_DAY,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import type {
@@ -60,6 +62,7 @@ interface MergedLogRow {
 
 export function AdminDashboardPage() {
   const { admin, loading } = useAuth();
+  const { schedule } = useSchedule();
   const navigate = useNavigate();
   const todayKey = useCurrentDateKey();
 
@@ -77,6 +80,7 @@ export function AdminDashboardPage() {
   const [showAllAbsences, setShowAllAbsences] = useState(false);
   const fullscreenDialogRef = useRef<CheckInFullscreenHandle>(null);
   const [rosterOpen, setRosterOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [countdown, setCountdown] = useState(() => getTimeUntilMidnight());
@@ -136,15 +140,20 @@ export function AdminDashboardPage() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Persist 5:30 PM force sign-outs to Firestore/Demo store automatically
+  const startLabel = formatTimeHHMM(schedule.startTime);
+  const endLabel = formatTimeHHMM(schedule.endTime);
+  const forceLabel = formatTimeHHMM(schedule.forceSignOutTime);
+  const scheduleLabel = formatMeetingScheduleLabel(schedule);
+
+  // Persist force sign-outs to Firestore/Demo store automatically
   useEffect(() => {
     if (!admin || rawRecords.length === 0) return;
-    autoForceSignOutExpired(selectedDate, rawRecords, nowMs).catch(() => {});
-  }, [admin, selectedDate, rawRecords, nowMs]);
+    autoForceSignOutExpired(selectedDate, rawRecords, nowMs, schedule).catch(() => {});
+  }, [admin, selectedDate, rawRecords, nowMs, schedule]);
 
   const records = useMemo(
-    () => rawRecords.map((r) => normalizeAttendanceRecord(r, nowMs)),
-    [rawRecords, nowMs]
+    () => rawRecords.map((r) => normalizeAttendanceRecord(r, nowMs, schedule)),
+    [rawRecords, nowMs, schedule]
   );
 
   const mergedRows = useMemo<MergedLogRow[]>(() => {
@@ -162,7 +171,7 @@ export function AdminDashboardPage() {
         forceSignedOut: isForced,
         enteredAt: r.enteredAt,
         leftAt: r.leftAt,
-        methodText: isForced ? `${baseMethod} · Force sign-out (6:00 PM)` : baseMethod,
+        methodText: isForced ? `${baseMethod} · Force sign-out (${forceLabel})` : baseMethod,
         rawRecord: r,
       });
     }
@@ -257,8 +266,8 @@ export function AdminDashboardPage() {
   };
 
   const cappedNowMs = useMemo(
-    () => Math.min(nowMs, getMeetingWindow(selectedDate).endMs),
-    [nowMs, selectedDate]
+    () => Math.min(nowMs, getMeetingWindow(selectedDate, schedule).endMs),
+    [nowMs, schedule, selectedDate]
   );
 
   const handleExportCsv = () => {
@@ -409,9 +418,9 @@ export function AdminDashboardPage() {
               <div className="flex flex-col gap-gutter-xs">
                 <h1 className="font-title text-title-lg text-on-surface">Today’s Check-In Code</h1>
                 <p className="font-body text-body-sm text-on-surface-variant">
-                  {TEST_OPEN_ALL_DAY
-                    ? `Testing Mode: Open all day (12:00 AM – 11:59 PM) · Regular: ${MEETING_SCHEDULE_LABEL}`
-                    : `${MEETING_SCHEDULE_LABEL} · Auto force sign-out at 6:00 PM (time capped at 5:30 PM).`}
+                  {schedule.openAllDayOverride
+                    ? `Open All Day Override (12:00 AM – 11:59 PM) · Regular: ${scheduleLabel}`
+                    : `${scheduleLabel} · Auto force sign-out at ${forceLabel} (time capped at ${endLabel}).`}
                 </p>
               </div>
               <span className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-surface-canvas border border-outline text-on-surface-variant">
@@ -445,24 +454,37 @@ export function AdminDashboardPage() {
                 </div>
                 <span className="font-body text-body-sm text-on-surface-variant">
                   {formatDisplayDate(todayKey)} ·{' '}
-                  {TEST_OPEN_ALL_DAY
-                    ? 'Check-in window 12:00 AM – 11:59 PM (Testing)'
-                    : 'Check-in window 3:15 PM – 5:30 PM'}
+                  {schedule.openAllDayOverride
+                    ? 'Check-in window 12:00 AM – 11:59 PM (Override)'
+                    : `Check-in window ${startLabel} – ${endLabel}`}
                 </span>
               </div>
             </div>
 
             <footer className="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-outline">
-              <button
-                type="button"
-                onClick={() => fullscreenDialogRef.current?.openFullscreen()}
-                className="inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-2.5 rounded-full bg-secondary text-on-secondary hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-strong focus-visible:ring-offset-2 transition-opacity duration-state-change ease-state-change"
-              >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  tv
-                </span>
-                <span className="font-label text-label-md">Display Fullscreen</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-gutter-sm">
+                <button
+                  type="button"
+                  onClick={() => fullscreenDialogRef.current?.openFullscreen()}
+                  className="inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-2.5 rounded-full bg-secondary text-on-secondary hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-strong focus-visible:ring-offset-2 transition-opacity duration-state-change ease-state-change"
+                >
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    tv
+                  </span>
+                  <span className="font-label text-label-md">Display Fullscreen</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setScheduleOpen(true)}
+                  className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2.5 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change"
+                >
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    edit_calendar
+                  </span>
+                  <span>Edit Schedule</span>
+                </button>
+              </div>
 
               <button
                 type="button"
@@ -507,7 +529,7 @@ export function AdminDashboardPage() {
                   </span>
                   {stats.forceSignedOutCount > 0 && (
                     <span className="font-body text-body-sm text-on-surface-variant">
-                      {stats.forceSignedOutCount} force signed out at 6:00 PM
+                      {stats.forceSignedOutCount} force signed out at {forceLabel}
                     </span>
                   )}
                 </div>
@@ -698,6 +720,8 @@ export function AdminDashboardPage() {
                         <StatusBadge
                           status={row.status}
                           forceSignedOut={row.forceSignedOut}
+                          endTimeLabel={endLabel}
+                          forceSignOutTimeLabel={forceLabel}
                           compact
                         />
                       </td>
@@ -741,7 +765,7 @@ export function AdminDashboardPage() {
                             {row.status === 'in' && row.rawRecord && (
                               <button
                                 type="button"
-                                onClick={() => adminCheckOutMember(selectedDate, row.rawRecord!)}
+                                onClick={() => adminCheckOutMember(selectedDate, row.rawRecord!, schedule)}
                                 className="px-2.5 py-1 rounded-full border border-outline hover:border-outline-strong text-on-surface font-label text-label-sm transition-colors duration-state-change"
                               >
                                 Mark Left
@@ -907,6 +931,13 @@ export function AdminDashboardPage() {
       />
 
       <RosterDialog open={rosterOpen} onClose={() => setRosterOpen(false)} members={members} />
+
+      <ScheduleDialog
+        open={scheduleOpen}
+        onClose={() => setScheduleOpen(false)}
+        schedule={schedule}
+        adminEmail={admin.email}
+      />
     </div>
   );
 }

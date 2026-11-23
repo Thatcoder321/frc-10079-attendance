@@ -8,13 +8,15 @@ import {
   subscribeAbsences,
   subscribeMembers,
 } from '../lib/attendanceService';
+import { useSchedule } from '../context/ScheduleContext';
 import {
+  formatMeetingDays,
+  formatMeetingScheduleLabel,
   formatShortDate,
   getFollowingMeetingDateKey,
   getNextMeetingDateKey,
   getUpcomingMeetingDateKey,
   isMeetingDay,
-  MEETING_SCHEDULE_LABEL,
   slugifyMemberKey,
   useCurrentDateKey,
 } from '../lib/dateUtils';
@@ -32,12 +34,24 @@ const REASON_OPTIONS = [
 
 export function ReportAbsencePage() {
   const todayKey = useCurrentDateKey();
-  const todayIsMeeting = useMemo(() => isMeetingDay(todayKey), [todayKey]);
-  const upcomingMeetingKey = useMemo(() => getUpcomingMeetingDateKey(), [todayKey]);
-  const nextMeetingKey = useMemo(
-    () => (todayIsMeeting ? getNextMeetingDateKey() : getFollowingMeetingDateKey(upcomingMeetingKey)),
-    [todayIsMeeting, todayKey, upcomingMeetingKey]
+  const { schedule } = useSchedule();
+  const todayIsMeeting = useMemo(() => isMeetingDay(todayKey, schedule), [schedule, todayKey]);
+  const upcomingMeetingKey = useMemo(
+    () => getUpcomingMeetingDateKey(new Date(), schedule),
+    [schedule, todayKey]
   );
+  const nextMeetingKey = useMemo(
+    () =>
+      todayIsMeeting
+        ? getNextMeetingDateKey(new Date(), schedule)
+        : getFollowingMeetingDateKey(upcomingMeetingKey, schedule),
+    [schedule, todayIsMeeting, todayKey, upcomingMeetingKey]
+  );
+  const daysLong = useMemo(
+    () => formatMeetingDays(schedule.meetingDays, true),
+    [schedule.meetingDays]
+  );
+  const scheduleLabel = useMemo(() => formatMeetingScheduleLabel(schedule), [schedule]);
 
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
@@ -105,9 +119,19 @@ export function ReportAbsencePage() {
   }, [memberInput, typedMatch]);
 
   const selectedDateIsMeeting = useMemo(
-    () => Boolean(meetingDate && isMeetingDay(meetingDate)),
-    [meetingDate]
+    () => Boolean(meetingDate && isMeetingDay(meetingDate, schedule)),
+    [meetingDate, schedule]
   );
+
+  // If schedule changes and the current default date is no longer a meeting day, snap to upcomingMeetingKey
+  useEffect(() => {
+    setMeetingDate((prev) => {
+      if (!prev || !isMeetingDay(prev, schedule)) {
+        return upcomingMeetingKey;
+      }
+      return prev;
+    });
+  }, [schedule, upcomingMeetingKey]);
 
   const upcomingAbsences = useMemo(() => {
     const futureOrToday = absences.filter((a) => a.date >= todayKey);
@@ -136,10 +160,10 @@ export function ReportAbsencePage() {
       return;
     }
 
-    if (!isMeetingDay(meetingDate)) {
+    if (!isMeetingDay(meetingDate, schedule)) {
       setFeedback({
         type: 'error',
-        message: 'Meetings are only held on Mondays and Thursdays. Please select a Monday or Thursday.',
+        message: `Meetings are only held on ${daysLong}. Please select a scheduled meeting day.`,
       });
       return;
     }
@@ -152,6 +176,7 @@ export function ReportAbsencePage() {
         subteam: '',
         reason,
         note,
+        schedule,
       });
       setNote('');
       setFeedback({
@@ -178,7 +203,7 @@ export function ReportAbsencePage() {
           <header className="flex flex-col gap-gutter-xs">
             <h1 className="font-headline text-headline-lg text-on-surface">Report an Absence</h1>
             <p className="font-body text-body-md text-on-surface-variant text-pretty">
-              Let mentors and leads know ahead of time if you can’t make a Monday or Thursday meeting.
+              Let mentors and leads know ahead of time if you can’t make a meeting ({daysLong}).
             </p>
           </header>
 
@@ -315,7 +340,7 @@ export function ReportAbsencePage() {
                 className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong font-mono text-mono-md tabular-nums text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change"
               />
               <span className="font-body text-body-sm text-on-surface-variant">
-                Meetings are held {MEETING_SCHEDULE_LABEL}.
+                Meetings are held {scheduleLabel}.
               </span>
 
               {!selectedDateIsMeeting && meetingDate && (
@@ -327,7 +352,7 @@ export function ReportAbsencePage() {
                     event_busy
                   </span>
                   <span className="font-body text-body-sm text-on-surface">
-                    Meetings are only held on Mondays and Thursdays. Please select a Monday or Thursday.
+                    Meetings are only held on {daysLong}. Please select a scheduled meeting day.
                   </span>
                 </div>
               )}

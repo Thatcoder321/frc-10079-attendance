@@ -68,5 +68,11 @@ service cloud.firestore {
       allow read, create, delete: if true;
       allow update: if isAdmin();
     }
+
+    // Site-wide settings (e.g. meeting schedule) — public read, admin-only write
+    match /settings/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
   }
 }

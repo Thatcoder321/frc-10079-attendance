@@ -1,9 +1,10 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { useSchedule } from '../context/ScheduleContext';
 import {
   formatDisplayDate,
+  formatMeetingScheduleLabel,
   formatSpacedPin,
   getTimeUntilMidnight,
-  MEETING_SCHEDULE_LABEL,
 } from '../lib/dateUtils';
 import type { DailyCode } from '../types/attendance';
 
@@ -21,6 +22,7 @@ export const CheckInFullscreenDialog = forwardRef<
   CheckInFullscreenHandle,
   CheckInFullscreenDialogProps
 >(function CheckInFullscreenDialog({ dailyCode, qrSvg, dateKey }, ref) {
+  const { schedule } = useSchedule();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const enteredOsFullscreenRef = useRef(false);
   const [countdown, setCountdown] = useState(() => getTimeUntilMidnight());
@@ -107,7 +109,11 @@ export const CheckInFullscreenDialog = forwardRef<
               FRC Team 10079 · Check-In
             </h2>
             <p className="font-body text-body-sm text-on-surface-variant">
-              {formatDisplayDate(dateKey)} · {MEETING_SCHEDULE_LABEL} · Resets at midnight ({countdown})
+              {formatDisplayDate(dateKey)} ·{' '}
+              {schedule.openAllDayOverride
+                ? 'Open All Day (12:00 AM – 11:59 PM)'
+                : formatMeetingScheduleLabel(schedule)}{' '}
+              · Resets at midnight ({countdown})
             </p>
           </div>
         </div>

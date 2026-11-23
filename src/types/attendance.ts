@@ -51,3 +51,13 @@ export interface AdminUser {
   displayName: string;
   isDemo: boolean;
 }
+
+export interface MeetingSchedule {
+  meetingDays: number[]; // 0=Sun .. 6=Sat
+  startTime: string; // "HH:MM"
+  endTime: string; // "HH:MM" (max counted attendance time)
+  forceSignOutTime: string; // "HH:MM" (auto force sign-out cutoff)
+  openAllDayOverride?: boolean;
+  updatedAt?: number;
+  updatedBy?: string;
+}

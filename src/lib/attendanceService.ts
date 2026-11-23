@@ -19,6 +19,9 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  DEFAULT_MEETING_SCHEDULE,
+  formatMeetingDays,
+  formatTimeHHMM,
   generateQrToken,
   generateSixDigitPin,
   getLocalDateKey,
@@ -26,7 +29,9 @@ import {
   getMeetingWindow,
   getNextMeetingDateKey,
   isMeetingDay,
+  normalizeMeetingDays,
   slugifyMemberKey,
+  timeToMinutes,
 } from './dateUtils';
 import { auth, db, googleProvider, isFirebaseConfigured } from './firebase';
 import type {
@@ -34,6 +39,7 @@ import type {
   AdminUser,
   AttendanceRecord,
   DailyCode,
+  MeetingSchedule,
   TeamMember,
   VerificationMethod,
 } from '../types/attendance';
@@ -50,6 +56,7 @@ interface DemoStore {
   dailyCodes: Record<string, DailyCode>;
   attendance: Record<string, AttendanceRecord>; // key: `${date}_${memberKey}`
   absences: AbsenceRecord[];
+  schedule?: MeetingSchedule;
   demoAdmin: AdminUser | null;
 }
 
@@ -510,21 +517,109 @@ export async function removeMember(memberId: string): Promise<void> {
 }
 
 // ============================================================================
-// Attendance (Entering & Leaving Building + 6:00 PM Auto Force Sign-Out)
+// Site-Wide Meeting Schedule Settings
+// ============================================================================
+function normalizeSchedule(raw?: Partial<MeetingSchedule> | null): MeetingSchedule {
+  if (!raw) return { ...DEFAULT_MEETING_SCHEDULE };
+  return {
+    meetingDays: normalizeMeetingDays(raw.meetingDays),
+    startTime:
+      typeof raw.startTime === 'string' && /^\d{1,2}:\d{2}$/.test(raw.startTime)
+        ? raw.startTime
+        : DEFAULT_MEETING_SCHEDULE.startTime,
+    endTime:
+      typeof raw.endTime === 'string' && /^\d{1,2}:\d{2}$/.test(raw.endTime)
+        ? raw.endTime
+        : DEFAULT_MEETING_SCHEDULE.endTime,
+    forceSignOutTime:
+      typeof raw.forceSignOutTime === 'string' && /^\d{1,2}:\d{2}$/.test(raw.forceSignOutTime)
+        ? raw.forceSignOutTime
+        : DEFAULT_MEETING_SCHEDULE.forceSignOutTime,
+    openAllDayOverride: Boolean(raw.openAllDayOverride),
+    updatedAt: raw.updatedAt,
+    updatedBy: raw.updatedBy,
+  };
+}
+
+export function subscribeSchedule(cb: (schedule: MeetingSchedule) => void): () => void {
+  if (!isFirebaseConfigured || !db) {
+    const emit = () => cb(normalizeSchedule(readDemoStore().schedule));
+    emit();
+    return subscribeDemo(emit);
+  }
+
+  return onSnapshot(
+    doc(db, 'settings', 'schedule'),
+    (snap) => {
+      cb(snap.exists() ? normalizeSchedule(snap.data() as Partial<MeetingSchedule>) : { ...DEFAULT_MEETING_SCHEDULE });
+    },
+    () => {
+      cb({ ...DEFAULT_MEETING_SCHEDULE });
+    }
+  );
+}
+
+export async function saveSchedule(
+  input: MeetingSchedule,
+  adminEmail: string
+): Promise<MeetingSchedule> {
+  const days = Array.from(
+    new Set((input.meetingDays ?? []).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))
+  ).sort((a, b) => a - b);
+
+  if (days.length === 0) {
+    throw new Error('Select at least one meeting day.');
+  }
+
+  const startMin = timeToMinutes(input.startTime);
+  const endMin = timeToMinutes(input.endTime);
+  const forceMin = timeToMinutes(input.forceSignOutTime);
+
+  if (startMin >= endMin) {
+    throw new Error('Meeting end time must be after check-in start time.');
+  }
+  if (forceMin < endMin) {
+    throw new Error('Auto force sign-out time cannot be earlier than the meeting end time.');
+  }
+
+  const nextSchedule: MeetingSchedule = {
+    meetingDays: days,
+    startTime: input.startTime,
+    endTime: input.endTime,
+    forceSignOutTime: input.forceSignOutTime,
+    openAllDayOverride: Boolean(input.openAllDayOverride),
+    updatedAt: Date.now(),
+    updatedBy: adminEmail,
+  };
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    store.schedule = nextSchedule;
+    writeDemoStore(store);
+    return nextSchedule;
+  }
+
+  await setDoc(doc(db, 'settings', 'schedule'), nextSchedule);
+  return nextSchedule;
+}
+
+// ============================================================================
+// Attendance (Entering & Leaving Building + Auto Force Sign-Out)
 // ============================================================================
 export function normalizeAttendanceRecord(
   record: AttendanceRecord,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
 ): AttendanceRecord {
   if (record.status !== 'in') {
     return record;
   }
-  const { endMs, forceSignOutMs } = getMeetingWindow(record.date);
+  const { endMs, forceSignOutMs } = getMeetingWindow(record.date, schedule);
   if (nowMs >= forceSignOutMs) {
     return {
       ...record,
       status: 'left',
-      leftAt: endMs, // Cap counted time at 5:30 PM
+      leftAt: endMs,
       forceSignedOut: true,
     };
   }
@@ -534,9 +629,10 @@ export function normalizeAttendanceRecord(
 export async function autoForceSignOutExpired(
   dateKey: string,
   rawRecords: AttendanceRecord[],
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
 ): Promise<number> {
-  const { endMs, forceSignOutMs } = getMeetingWindow(dateKey);
+  const { endMs, forceSignOutMs } = getMeetingWindow(dateKey, schedule);
   if (nowMs < forceSignOutMs) return 0;
 
   const expired = rawRecords.filter((r) => r.status === 'in' && r.date === dateKey);
@@ -637,18 +733,24 @@ export interface CheckActionInput {
   subteam: string;
   method: 'QR' | 'PIN';
   code: string;
+  schedule?: MeetingSchedule;
 }
 
 export async function submitCheckIn(input: CheckActionInput): Promise<AttendanceRecord> {
-  const sessionState = getMeetingSessionState(input.dateKey);
+  const schedule = input.schedule ?? DEFAULT_MEETING_SCHEDULE;
+  const sessionState = getMeetingSessionState(input.dateKey, new Date(), schedule);
+  const daysLong = formatMeetingDays(schedule.meetingDays, true);
+  const startLabel = formatTimeHHMM(schedule.startTime);
+  const endLabel = formatTimeHHMM(schedule.endTime);
+
   if (sessionState === 'no-meeting') {
-    throw new Error('Meetings are only held on Mondays and Thursdays (3:15 PM – 5:30 PM).');
+    throw new Error(`Meetings are only held on ${daysLong} (${startLabel} – ${endLabel}).`);
   }
   if (sessionState === 'before') {
-    throw new Error('Check-in opens at 3:15 PM on Monday and Thursday meeting days.');
+    throw new Error(`Check-in opens at ${startLabel} on ${daysLong}.`);
   }
   if (sessionState === 'grace' || sessionState === 'ended') {
-    throw new Error('Today’s meeting ended at 5:30 PM. Check-in is closed.');
+    throw new Error(`Today’s meeting ended at ${endLabel}. Check-in is closed.`);
   }
 
   const cleanName = input.memberName.trim();
@@ -737,17 +839,24 @@ export async function submitCheckOut(input: {
   subteam: string;
   method?: 'QR' | 'PIN';
   code?: string;
+  schedule?: MeetingSchedule;
 }): Promise<AttendanceRecord> {
-  const sessionState = getMeetingSessionState(input.dateKey);
+  const schedule = input.schedule ?? DEFAULT_MEETING_SCHEDULE;
+  const sessionState = getMeetingSessionState(input.dateKey, new Date(), schedule);
+  const daysLong = formatMeetingDays(schedule.meetingDays, true);
+  const startLabel = formatTimeHHMM(schedule.startTime);
+  const endLabel = formatTimeHHMM(schedule.endTime);
+  const forceLabel = formatTimeHHMM(schedule.forceSignOutTime);
+
   if (sessionState === 'no-meeting') {
-    throw new Error('Meetings are only held on Mondays and Thursdays (3:15 PM – 5:30 PM).');
+    throw new Error(`Meetings are only held on ${daysLong} (${startLabel} – ${endLabel}).`);
   }
   if (sessionState === 'before') {
-    throw new Error('Check-out is only available after the meeting starts at 3:15 PM.');
+    throw new Error(`Check-out is only available after the meeting starts at ${startLabel}.`);
   }
   if (sessionState === 'ended') {
     throw new Error(
-      'Check-out closed at 6:00 PM — anyone still signed in was automatically force signed out.'
+      `Check-out closed at ${forceLabel} — anyone still signed in was automatically force signed out.`
     );
   }
 
@@ -765,7 +874,7 @@ export async function submitCheckOut(input: {
   const memberKey = slugifyMemberKey(cleanName);
   const docId = `${input.dateKey}_${memberKey}`;
   const now = Date.now();
-  const { endMs } = getMeetingWindow(input.dateKey);
+  const { endMs } = getMeetingWindow(input.dateKey, schedule);
   const leftAt = Math.min(now, endMs);
 
   if (!isFirebaseConfigured || !db) {
@@ -835,10 +944,11 @@ export async function submitCheckOut(input: {
 
 export async function adminCheckOutMember(
   dateKey: string,
-  record: AttendanceRecord
+  record: AttendanceRecord,
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
 ): Promise<void> {
   const now = Date.now();
-  const { endMs } = getMeetingWindow(dateKey);
+  const { endMs } = getMeetingWindow(dateKey, schedule);
   const leftAt = Math.min(now, endMs);
   const docId = `${dateKey}_${record.memberKey}`;
 
@@ -911,12 +1021,15 @@ export async function submitAbsence(input: {
   subteam: string;
   reason: string;
   note: string;
+  schedule?: MeetingSchedule;
 }): Promise<AbsenceRecord> {
+  const schedule = input.schedule ?? DEFAULT_MEETING_SCHEDULE;
   const cleanName = input.memberName.trim();
   if (!cleanName) throw new Error('Please select or enter a member name.');
   if (!input.date) throw new Error('Please choose a meeting date.');
-  if (!isMeetingDay(input.date)) {
-    throw new Error('Meetings are only held on Mondays and Thursdays. Please choose a Monday or Thursday.');
+  if (!isMeetingDay(input.date, schedule)) {
+    const daysLong = formatMeetingDays(schedule.meetingDays, true);
+    throw new Error(`Meetings are only held on ${daysLong}. Please choose a scheduled meeting day.`);
   }
 
   const memberKey = slugifyMemberKey(cleanName);
