@@ -250,7 +250,6 @@ export function AdminDashboardPage() {
     const headers = [
       'Date',
       'Member Name',
-      'Subteam',
       'Status',
       'Entered Building',
       'Left Building',
@@ -264,7 +263,6 @@ export function AdminDashboardPage() {
         [
           selectedDate,
           row.memberName,
-          row.subteam,
           row.status === 'in'
             ? 'In Building'
             : row.status === 'left'
@@ -566,7 +564,7 @@ export function AdminDashboardPage() {
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search member or subteam..."
+                  placeholder="Search member..."
                   aria-label="Search attendance log"
                   className="w-full pl-9 pr-3 py-2 rounded-full bg-surface border border-outline text-body-sm text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change"
                 />
@@ -634,9 +632,6 @@ export function AdminDashboardPage() {
                     <span className="font-label text-label-sm text-on-surface-variant">Member Name</span>
                   </th>
                   <th scope="col" className="py-3 px-gutter-md">
-                    <span className="font-label text-label-sm text-on-surface-variant">Subteam</span>
-                  </th>
-                  <th scope="col" className="py-3 px-gutter-md">
                     <span className="font-label text-label-sm text-on-surface-variant">Status</span>
                   </th>
                   <th scope="col" className="py-3 px-gutter-md">
@@ -656,7 +651,7 @@ export function AdminDashboardPage() {
               <tbody className="divide-y divide-outline">
                 {visibleRows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-gutter-xl px-gutter-lg text-center">
+                    <td colSpan={6} className="py-gutter-xl px-gutter-lg text-center">
                       <p className="font-body text-body-md text-on-surface-variant">
                         No attendance entries match this filter for {formatShortDate(selectedDate)}.
                       </p>
@@ -671,11 +666,6 @@ export function AdminDashboardPage() {
                       <td className="py-3.5 px-gutter-md sm:px-gutter-lg">
                         <span className="font-body text-body-md text-on-surface font-medium">
                           {row.memberName}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-gutter-md">
-                        <span className="font-body text-body-sm text-on-surface-variant">
-                          {row.subteam}
                         </span>
                       </td>
                       <td className="py-3.5 px-gutter-md">

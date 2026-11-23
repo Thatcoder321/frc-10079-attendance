@@ -468,9 +468,9 @@ export function subscribeMembers(cb: (members: TeamMember[]) => void): () => voi
   });
 }
 
-export async function addMember(name: string, subteam: string): Promise<void> {
-  const cleanName = name.trim();
-  const cleanSubteam = subteam.trim() || 'Member';
+export async function addMember(name: string, subteam: string = ''): Promise<void> {
+  const cleanName = name.trim().replace(/\s+/g, ' ');
+  const cleanSubteam = subteam.trim();
   if (!cleanName) throw new Error('Member name is required.');
   const id = slugifyMemberKey(cleanName);
   const member: TeamMember = {

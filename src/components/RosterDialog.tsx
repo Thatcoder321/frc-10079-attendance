@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { addMember, removeMember } from '../lib/attendanceService';
+import { slugifyMemberKey } from '../lib/dateUtils';
+import { getLastName } from '../lib/memberMatcher';
 import type { TeamMember } from '../types/attendance';
 
 interface RosterDialogProps {
@@ -8,21 +10,9 @@ interface RosterDialogProps {
   members: TeamMember[];
 }
 
-const SUBTEAM_OPTIONS = [
-  'Mechanical',
-  'Controls & Java',
-  'CAD & Prototyping',
-  'Electrical',
-  'Drive Team',
-  'Strategy & Scouting',
-  'Media & Business',
-  'Mentor',
-];
-
 export function RosterDialog({ open, onClose, members }: RosterDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState('');
-  const [subteam, setSubteam] = useState('Mechanical');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -47,16 +37,38 @@ export function RosterDialog({ open, onClose, members }: RosterDialogProps) {
     return () => dialog.removeEventListener('close', handleClose);
   }, [onClose]);
 
+  const duplicateFirstWarning = useMemo(() => {
+    const trimmed = name.trim().replace(/\s+/g, ' ');
+    if (!trimmed) return '';
+    const firstLower = trimmed.split(' ')[0]?.toLowerCase() || '';
+    const hasLast = Boolean(getLastName(trimmed));
+    const sameFirst = members.filter(
+      (m) => (m.name.trim().split(' ')[0]?.toLowerCase() || '') === firstLower
+    );
+    if (sameFirst.length > 0 && !hasLast) {
+      return `"${sameFirst[0].name}" is already on the roster. Add a last initial (e.g., ${trimmed} K) so both people stay distinct.`;
+    }
+    return '';
+  }, [members, name]);
+
   const handleAdd = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!name.trim()) {
-      setError('Enter a full name.');
+    const trimmed = name.trim().replace(/\s+/g, ' ');
+    if (!trimmed) {
+      setError('Enter a name.');
       return;
     }
+
+    const newSlug = slugifyMemberKey(trimmed);
+    if (members.some((m) => m.id === newSlug)) {
+      setError(`"${trimmed}" is already on the roster. Include a last initial if this is a different person.`);
+      return;
+    }
+
     setSaving(true);
     try {
-      await addMember(name, subteam);
+      await addMember(trimmed, '');
       setName('');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to add member.');
@@ -69,7 +81,7 @@ export function RosterDialog({ open, onClose, members }: RosterDialogProps) {
     <dialog
       ref={dialogRef}
       aria-labelledby="roster-dialog-title"
-      className="m-auto w-[min(94vw,560px)] max-h-[88vh] rounded-lg bg-surface text-on-surface border border-outline p-0 overflow-hidden"
+      className="m-auto w-[min(94vw,520px)] max-h-[88vh] rounded-lg bg-surface text-on-surface border border-outline p-0 overflow-hidden"
     >
       <div className="flex flex-col max-h-[88vh]">
         <header className="px-gutter-lg py-gutter-md border-b border-outline flex items-center justify-between gap-gutter-md">
@@ -78,7 +90,7 @@ export function RosterDialog({ open, onClose, members }: RosterDialogProps) {
               Manage Team 10079 Roster
             </h2>
             <p className="font-body text-body-sm text-on-surface-variant">
-              Add or remove members shown in the check-in dropdown.
+              First names are enough — add a last initial only if two members share a first name.
             </p>
           </div>
           <button
@@ -94,33 +106,26 @@ export function RosterDialog({ open, onClose, members }: RosterDialogProps) {
         </header>
 
         <form onSubmit={handleAdd} className="p-gutter-lg border-b border-outline flex flex-col gap-gutter-sm bg-surface-canvas">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
-            <label className="flex flex-col gap-gutter-xs">
-              <span className="font-label text-label-sm text-on-surface">Full Name</span>
-              <input
-                type="text"
-                autoFocus
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g., Maya Lin"
-                className="w-full px-3 py-2 rounded bg-surface border border-outline text-body-md text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
-              />
-            </label>
-            <label className="flex flex-col gap-gutter-xs">
-              <span className="font-label text-label-sm text-on-surface">Subteam</span>
-              <select
-                value={subteam}
-                onChange={(e) => setSubteam(e.target.value)}
-                className="w-full px-3 py-2 rounded bg-surface border border-outline text-body-md text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
-              >
-                {SUBTEAM_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+          <label className="flex flex-col gap-gutter-xs">
+            <span className="font-label text-label-sm text-on-surface">Member Name</span>
+            <input
+              type="text"
+              autoFocus
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError('');
+              }}
+              placeholder="e.g., Nethul (or Alex C if two share a first name)"
+              className="w-full px-3 py-2.5 rounded bg-surface border border-outline text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
+            />
+          </label>
+
+          {duplicateFirstWarning && !error && (
+            <p className="font-body text-body-sm text-on-primary-container">
+              {duplicateFirstWarning}
+            </p>
+          )}
 
           {error && (
             <p role="alert" className="font-body text-body-sm text-on-surface">
@@ -151,14 +156,9 @@ export function RosterDialog({ open, onClose, members }: RosterDialogProps) {
             <ul className="divide-y divide-outline">
               {members.map((member) => (
                 <li key={member.id} className="py-3 flex items-center justify-between gap-gutter-sm">
-                  <div>
-                    <p className="font-body text-body-md font-medium text-on-surface">
-                      {member.name}
-                    </p>
-                    <p className="font-body text-body-sm text-on-surface-variant">
-                      {member.subteam}
-                    </p>
-                  </div>
+                  <p className="font-body text-body-md font-medium text-on-surface">
+                    {member.name}
+                  </p>
                   <button
                     type="button"
                     onClick={() => removeMember(member.id)}
