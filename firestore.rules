@@ -36,7 +36,7 @@ service cloud.firestore {
     // Ephemeral verification proofs checked atomically against today's dailyCodes/{date}
     match /checkInProofs/{proofId} {
       allow read: if isAdmin();
-      allow create: if isAdmin() || (
+      allow create: if
         request.resource.data.keys().hasAll(['date', 'memberKey', 'method', 'code', 'createdAt']) &&
         exists(/databases/$(database)/documents/dailyCodes/$(request.resource.data.date)) &&
         (
@@ -44,8 +44,7 @@ service cloud.firestore {
             get(/databases/$(database)/documents/dailyCodes/$(request.resource.data.date)).data.pin == request.resource.data.code) ||
           (request.resource.data.method == 'QR' &&
             get(/databases/$(database)/documents/dailyCodes/$(request.resource.data.date)).data.qrToken == request.resource.data.code)
-        )
-      );
+        );
       allow update, delete: if isAdmin();
     }
 
