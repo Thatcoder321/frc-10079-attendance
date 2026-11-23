@@ -18,7 +18,7 @@ interface VercelResponseLike {
   json: (body: unknown) => void;
 }
 
-const DEFAULT_RECIPIENTS = ['kfinney@nsd.org', 'cdevidal@nsd.org'];
+const DEFAULT_RECIPIENTS = ['kfinney@nsd.org', 'cdevidal@nsd.org', 'nethul2011@gmail.com'];
 
 function escapeHtml(value: string): string {
   return value
