@@ -74,6 +74,7 @@ export function AdminDashboardPage() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('all');
+  const [showAllAbsences, setShowAllAbsences] = useState(false);
   const fullscreenDialogRef = useRef<CheckInFullscreenHandle>(null);
   const [rosterOpen, setRosterOpen] = useState(false);
 
@@ -229,6 +230,21 @@ export function AdminDashboardPage() {
       return statusOk && searchOk;
     });
   }, [mergedRows, searchQuery, statusFilter]);
+
+  const upcomingAbsences = useMemo(() => {
+    const list = showAllAbsences
+      ? [...absences]
+      : absences.filter((a) => a.date >= todayKey);
+    return list.sort((a, b) => {
+      const dateCmp = a.date.localeCompare(b.date);
+      return dateCmp !== 0 ? dateCmp : a.memberName.localeCompare(b.memberName);
+    });
+  }, [absences, showAllAbsences, todayKey]);
+
+  const futureAbsenceCount = useMemo(
+    () => absences.filter((a) => a.date > todayKey).length,
+    [absences, todayKey]
+  );
 
   const handleRotateCode = async () => {
     if (!admin) return;
@@ -509,9 +525,19 @@ export function AdminDashboardPage() {
 
             <article className="bg-surface border border-outline rounded-lg p-gutter-md flex flex-col justify-between gap-gutter-sm">
               <div className="flex items-center justify-between gap-gutter-sm">
-                <span className="font-label text-label-md text-on-surface-variant">
-                  Reported Absences
-                </span>
+                <div className="flex flex-col">
+                  <span className="font-label text-label-md text-on-surface-variant">
+                    Reported Absences
+                  </span>
+                  {futureAbsenceCount > 0 && (
+                    <a
+                      href="#upcoming-absences-section"
+                      className="font-body text-body-sm text-on-primary-container hover:underline underline-offset-4"
+                    >
+                      {futureAbsenceCount} upcoming for future meetings
+                    </a>
+                  )}
+                </div>
                 <span className="font-mono text-headline-lg tabular-nums text-on-surface">
                   {stats.absent}
                 </span>
@@ -743,6 +769,125 @@ export function AdminDashboardPage() {
                               <span>Delete</span>
                             </button>
                           </div>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Full-Width Upcoming Reported Absences Card */}
+        <section
+          id="upcoming-absences-section"
+          aria-labelledby="upcoming-absences-heading"
+          className="bg-surface border border-outline rounded-lg overflow-hidden flex flex-col"
+        >
+          <div className="p-gutter-md sm:p-gutter-lg border-b border-outline flex flex-wrap items-center justify-between gap-gutter-md">
+            <div className="flex flex-col gap-gutter-xs">
+              <div className="flex items-center gap-gutter-sm">
+                <h2 id="upcoming-absences-heading" className="font-title text-title-lg text-on-surface">
+                  {showAllAbsences ? 'All Reported Absences' : 'Upcoming Reported Absences'}
+                </h2>
+                <span className="px-2.5 py-0.5 rounded-full bg-surface-canvas border border-outline font-mono text-mono-sm tabular-nums text-on-surface-variant">
+                  {upcomingAbsences.length}
+                </span>
+              </div>
+              <p className="font-body text-body-sm text-on-surface-variant">
+                Future and today’s advance absence notices submitted by team members.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowAllAbsences((prev) => !prev)}
+              className="inline-flex items-center px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change"
+            >
+              {showAllAbsences ? 'Upcoming only' : 'Show past absences'}
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-outline bg-surface-canvas">
+                  <th scope="col" className="py-3 px-gutter-md sm:px-gutter-lg">
+                    <span className="font-label text-label-sm text-on-surface-variant">Meeting Date</span>
+                  </th>
+                  <th scope="col" className="py-3 px-gutter-md">
+                    <span className="font-label text-label-sm text-on-surface-variant">Member Name</span>
+                  </th>
+                  <th scope="col" className="py-3 px-gutter-md">
+                    <span className="font-label text-label-sm text-on-surface-variant">Reason &amp; Note</span>
+                  </th>
+                  <th scope="col" className="py-3 px-gutter-md sm:px-gutter-lg">
+                    <span className="font-label text-label-sm text-on-surface-variant">Status</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-outline">
+                {upcomingAbsences.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-gutter-xl px-gutter-lg text-center">
+                      <p className="font-body text-body-md text-on-surface-variant">
+                        No {showAllAbsences ? '' : 'upcoming '}absences reported.
+                      </p>
+                    </td>
+                  </tr>
+                ) : (
+                  upcomingAbsences.map((item) => (
+                    <tr
+                      key={item.id}
+                      className="hover:bg-surface-canvas transition-colors duration-state-change"
+                    >
+                      <td className="py-3.5 px-gutter-md sm:px-gutter-lg">
+                        <div className="flex flex-wrap items-center gap-gutter-xs">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDate(item.date)}
+                            title="View this date in the Attendance Log above"
+                            className="font-mono text-mono-md tabular-nums text-on-surface hover:text-on-primary-container hover:underline underline-offset-4"
+                          >
+                            {formatShortDate(item.date)}
+                          </button>
+                          {item.date === todayKey && (
+                            <span className="px-2 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">
+                              Today
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-gutter-md">
+                        <span className="font-body text-body-md text-on-surface font-medium">
+                          {item.memberName}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-gutter-md">
+                        <span className="font-body text-body-sm text-on-surface-variant">
+                          {item.note ? `${item.reason} · ${item.note}` : item.reason}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-gutter-md sm:px-gutter-lg">
+                        <div className="flex items-center justify-between gap-gutter-sm">
+                          <StatusBadge status="absent" labelOverride="Reported" />
+                          <button
+                            type="button"
+                            aria-label={`Delete absence for ${item.memberName}`}
+                            onClick={() => {
+                              if (!window.confirm(`Delete absence notice for ${item.memberName}?`)) {
+                                return;
+                              }
+                              cancelAbsence(item.id);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-outline hover:border-outline-strong text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change shrink-0"
+                          >
+                            <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                              delete
+                            </span>
+                            <span>Delete</span>
+                          </button>
                         </div>
                       </td>
                     </tr>

@@ -90,7 +90,7 @@ export function RosterDialog({ open, onClose, members }: RosterDialogProps) {
               Manage Team 10079 Roster
             </h2>
             <p className="font-body text-body-sm text-on-surface-variant">
-              First names are enough — add a last initial only if two members share a first name.
+              First names are enough, add a last initial only if two members share a first name.
             </p>
           </div>
           <button
