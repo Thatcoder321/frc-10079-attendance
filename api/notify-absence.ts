@@ -57,6 +57,26 @@ function parsePayload(rawBody: unknown): AbsenceEmailPayload {
 }
 
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
+  const smtpHost = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
+  const smtpUser = process.env.SMTP_USER?.trim() ?? '';
+  const rawSmtpPass = process.env.SMTP_PASS?.trim() ?? '';
+  const smtpPass =
+    smtpHost.toLowerCase() === 'smtp.gmail.com' ? rawSmtpPass.replace(/\s+/g, '') : rawSmtpPass;
+  const resendApiKey = process.env.RESEND_API_KEY?.trim() ?? '';
+
+  if (req.method === 'GET') {
+    const provider = smtpUser && smtpPass ? 'smtp' : resendApiKey ? 'resend' : 'none';
+    res.status(200).json({
+      ok: true,
+      configured: Boolean((smtpUser && smtpPass) || resendApiKey),
+      provider,
+      hasSmtpUser: Boolean(smtpUser),
+      hasSmtpPass: Boolean(smtpPass),
+      hasResendApiKey: Boolean(resendApiKey),
+    });
+    return;
+  }
+
   if (req.method !== 'POST') {
     res.status(405).json({ sent: false, error: 'Method not allowed' });
     return;
@@ -69,6 +89,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   const note = payload.note?.trim() ?? '';
 
   if (!memberName || !date || !reason) {
+    console.warn('[notify-absence] invalid payload: missing required absence details');
     res.status(400).json({ sent: false, error: 'Missing required absence details.' });
     return;
   }
@@ -110,13 +131,11 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     </div>
   `.trim();
 
-  const smtpUser = process.env.SMTP_USER?.trim();
-  const smtpPass = process.env.SMTP_PASS?.trim();
   if (smtpUser && smtpPass) {
     try {
       const port = Number(process.env.SMTP_PORT || '465');
       const transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST?.trim() || 'smtp.gmail.com',
+        host: smtpHost,
         port: Number.isFinite(port) && port > 0 ? port : 465,
         secure: port === 465,
         auth: {
@@ -133,6 +152,10 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         html: htmlBody,
       });
 
+      console.log('[notify-absence] sent via smtp', {
+        recipientCount: recipients.length,
+        date,
+      });
       res.status(200).json({ sent: true, provider: 'smtp', recipients });
       return;
     } catch (err: unknown) {
@@ -145,7 +168,6 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     }
   }
 
-  const resendApiKey = process.env.RESEND_API_KEY?.trim();
   if (resendApiKey) {
     try {
       const from = process.env.RESEND_FROM?.trim() || 'Team 10079 Attendance <onboarding@resend.dev>';
@@ -171,6 +193,10 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         return;
       }
 
+      console.log('[notify-absence] sent via resend', {
+        recipientCount: recipients.length,
+        date,
+      });
       res.status(200).json({ sent: true, provider: 'resend', recipients });
       return;
     } catch (err: unknown) {
@@ -183,5 +209,10 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     }
   }
 
+  console.warn('[notify-absence] skipped: email_not_configured', {
+    hasSmtpUser: Boolean(smtpUser),
+    hasSmtpPass: Boolean(smtpPass),
+    hasResendApiKey: Boolean(resendApiKey),
+  });
   res.status(200).json({ sent: false, reason: 'email_not_configured' });
 }

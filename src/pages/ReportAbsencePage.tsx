@@ -191,12 +191,20 @@ export function ReportAbsencePage() {
             note,
           }),
         });
+        const data = (await response.json().catch(() => null)) as
+          | { sent?: boolean; reason?: string; error?: string }
+          | null;
         if (response.ok) {
-          const data = (await response.json()) as { sent?: boolean };
-          notifiedByEmail = Boolean(data.sent);
+          notifiedByEmail = Boolean(data?.sent);
+          if (!notifiedByEmail) {
+            console.warn('[notify-absence] email not sent:', data);
+          }
+        } else {
+          console.warn('[notify-absence] endpoint returned', response.status, data);
         }
-      } catch {
+      } catch (notifyErr: unknown) {
         // Absence is already saved in Firestore; email failures must not block submission.
+        console.warn('[notify-absence] request failed:', notifyErr);
       }
 
       setNote('');
