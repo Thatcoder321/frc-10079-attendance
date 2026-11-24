@@ -10,9 +10,17 @@ export interface ParsedPastAttendance {
   durationMinutes: number | null;
 }
 
+export interface ParsedPastMeetingCount {
+  memberName: string;
+  fullName: string;
+  memberKey: string;
+  pastMeetingsCount: number;
+}
+
 export interface PastAttendanceParseResult {
-  format: 'matrix' | 'log' | 'unknown';
+  format: 'matrix' | 'log' | 'summary' | 'unknown';
   records: ParsedPastAttendance[];
+  summaryCounts: ParsedPastMeetingCount[];
   uniqueStudents: number;
   uniqueDates: number;
   minDate: string | null;
@@ -313,10 +321,11 @@ function interpretMatrixCell(
 }
 
 function finalizeResult(
-  format: 'matrix' | 'log' | 'unknown',
+  format: 'matrix' | 'log' | 'summary' | 'unknown',
   rawRecords: ParsedPastAttendance[],
   skippedRows: number,
-  warnings: string[]
+  warnings: string[],
+  rawSummaryCounts: ParsedPastMeetingCount[] = []
 ): PastAttendanceParseResult {
   const deduped = new Map<string, ParsedPastAttendance>();
   for (const rec of rawRecords) {
@@ -329,12 +338,24 @@ function finalizeResult(
     return dateCmp !== 0 ? dateCmp : a.memberName.localeCompare(b.memberName);
   });
 
-  const students = new Set(records.map((r) => r.memberKey));
+  const summaryDeduped = new Map<string, ParsedPastMeetingCount>();
+  for (const sc of rawSummaryCounts) {
+    summaryDeduped.set(sc.memberKey, sc);
+  }
+  const summaryCounts = Array.from(summaryDeduped.values()).sort((a, b) =>
+    a.fullName.localeCompare(b.fullName)
+  );
+
+  const students =
+    format === 'summary'
+      ? new Set(summaryCounts.map((s) => s.memberKey))
+      : new Set(records.map((r) => r.memberKey));
   const dates = Array.from(new Set(records.map((r) => r.date))).sort();
 
   return {
     format,
     records,
+    summaryCounts,
     uniqueStudents: students.size,
     uniqueDates: dates.length,
     minDate: dates[0] ?? null,
@@ -494,7 +515,89 @@ export function parsePastAttendanceCsv(
     return finalizeResult('matrix', records, skippedRows, warnings);
   }
 
+  // Summary / Count format (e.g., First Name + Last Name + "# of meetings attended..." or Name + Count)
+  const firstNameColIdx = headersLower.findIndex((h) => /^first\s*name$/i.test(h));
+  const lastNameColIdx = headersLower.findIndex((h) => /^last\s*name$/i.test(h));
+  const summaryCountIdx = headersLower.findIndex((h) =>
+    /(#\s*of\s*meetings|meetings\s*attended|past\s*meetings|total\s*to\s*date|count)/i.test(h)
+  );
+  // Also handle blank first 2 headers where rows have FirstName, LastName, IntegerCount (like exported summary sheet)
+  const blankTwoNameColsWithCount =
+    headers.length >= 3 &&
+    headers[0] === '' &&
+    headers[1] === '' &&
+    summaryCountIdx >= 2;
+
+  if (
+    summaryCountIdx !== -1 &&
+    (nameColIdx !== -1 || (firstNameColIdx !== -1 && lastNameColIdx !== -1) || blankTwoNameColsWithCount)
+  ) {
+    const firstCol = blankTwoNameColsWithCount ? 0 : firstNameColIdx;
+    const lastCol = blankTwoNameColsWithCount ? 1 : lastNameColIdx;
+    const summaryCounts: ParsedPastMeetingCount[] = [];
+    let skippedRows = 0;
+
+    // Detect duplicate first names within the CSV so roster short names preserve initials cleanly
+    const rawNames: Array<{ first: string; last: string; count: number }> = [];
+    for (let r = 1; r < grid.length; r++) {
+      const row = grid[r];
+      const countRaw = (row[summaryCountIdx] ?? '').trim();
+      const countNum = Number(countRaw);
+      if (!countRaw || !Number.isFinite(countNum) || countNum < 0) {
+        skippedRows++;
+        continue;
+      }
+      if (firstCol !== -1 && lastCol !== -1) {
+        const first = (row[firstCol] ?? '').trim();
+        const last = (row[lastCol] ?? '').trim();
+        if (!first && !last) {
+          skippedRows++;
+          continue;
+        }
+        rawNames.push({ first: first || last, last: first ? last : '', count: Math.round(countNum) });
+      } else if (nameColIdx !== -1) {
+        const full = (row[nameColIdx] ?? '').trim().replace(/\s+/g, ' ');
+        if (!full) {
+          skippedRows++;
+          continue;
+        }
+        const parts = full.split(' ');
+        rawNames.push({ first: parts[0], last: parts.slice(1).join(' '), count: Math.round(countNum) });
+      }
+    }
+
+    const firstCounts = new Map<string, number>();
+    for (const item of rawNames) {
+      const key = item.first.toLowerCase();
+      firstCounts.set(key, (firstCounts.get(key) ?? 0) + 1);
+    }
+
+    for (const item of rawNames) {
+      const fullName = item.last ? `${item.first} ${item.last}` : item.first;
+      const existingFull = lookup.get(fullName.toLowerCase());
+      const duplicateFirst = (firstCounts.get(item.first.toLowerCase()) ?? 0) > 1;
+      const defaultShort =
+        duplicateFirst && item.last ? `${item.first} ${item.last[0].toUpperCase()}` : item.first;
+      const existingByShort = !duplicateFirst ? lookup.get(item.first.toLowerCase()) : undefined;
+      const matched = existingFull ?? existingByShort;
+      const memberName = matched?.name ?? defaultShort;
+      const memberKey = matched?.id || slugifyMemberKey(memberName);
+      summaryCounts.push({
+        memberName,
+        fullName,
+        memberKey,
+        pastMeetingsCount: item.count,
+      });
+    }
+
+    if (summaryCounts.length === 0) {
+      warnings.push('No valid student meeting counts were found.');
+    }
+
+    return finalizeResult('summary', [], skippedRows, warnings, summaryCounts);
+  }
+
   return finalizeResult('unknown', [], grid.length - 1, [
-    'Could not detect date headers (e.g. "9/10" or "Sept 10") or a "Date" + "Name" column layout.',
+    'Could not detect date headers (e.g. "9/10" or "Sept 10"), a "Date" + "Name" log, or a summary count column.',
   ]);
 }

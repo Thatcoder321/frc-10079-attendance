@@ -319,13 +319,25 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       fetchAllFirestoreCollection(projectId, 'members'),
     ]);
 
-    const rosterMap = new Map<string, string>();
+    interface RosterEntry {
+      name: string;
+      fullName: string;
+      pastMeetingsCount: number;
+    }
+
+    const rosterMap = new Map<string, RosterEntry>();
     for (const doc of memberDocs) {
       const fields = doc.fields ?? {};
       const name = getStringField(fields, 'name');
+      const fullName = getStringField(fields, 'fullName') || name;
+      const pastCount = getNumberField(fields, 'pastMeetingsCount') ?? 0;
       const docId = doc.name.split('/').pop() ?? '';
       if (docId && name) {
-        rosterMap.set(docId, name);
+        rosterMap.set(docId, {
+          name,
+          fullName,
+          pastMeetingsCount: Math.max(0, Math.round(pastCount)),
+        });
       }
     }
 
@@ -335,7 +347,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         const docId = doc.name.split('/').pop() ?? doc.name;
         const memberKey = getStringField(fields, 'memberKey');
         const rawName = getStringField(fields, 'memberName');
-        const canonicalName = rosterMap.get(memberKey) ?? rawName;
+        const rosterEntry = rosterMap.get(memberKey);
+        const canonicalName = rosterEntry?.fullName || rosterEntry?.name || rawName;
         return {
           id: docId,
           date: getStringField(fields, 'date'),
@@ -366,22 +379,22 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     });
 
     interface StudentStats {
-      name: string;
+      displayName: string;
+      pastMeetingsCount: number;
       dates: Set<string>;
       totalMinutes: number;
       hasTrackedDuration: boolean;
-      firstDate: string;
       lastDate: string;
     }
 
     const statsByMember = new Map<string, StudentStats>();
-    for (const [memberKey, name] of rosterMap.entries()) {
+    for (const [memberKey, member] of rosterMap.entries()) {
       statsByMember.set(memberKey, {
-        name,
+        displayName: member.fullName || member.name,
+        pastMeetingsCount: member.pastMeetingsCount,
         dates: new Set<string>(),
         totalMinutes: 0,
         hasTrackedDuration: false,
-        firstDate: '',
         lastDate: '',
       });
     }
@@ -392,26 +405,23 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       let stats = statsByMember.get(rec.memberKey);
       if (!stats) {
         stats = {
-          name: rec.memberName,
+          displayName: rec.memberName,
+          pastMeetingsCount: 0,
           dates: new Set<string>(),
           totalMinutes: 0,
           hasTrackedDuration: false,
-          firstDate: '',
           lastDate: '',
         };
         statsByMember.set(rec.memberKey, stats);
       }
 
       stats.dates.add(rec.date);
-      runningTallyByRecordId.set(rec.id, stats.dates.size);
+      runningTallyByRecordId.set(rec.id, stats.pastMeetingsCount + stats.dates.size);
 
       const mins = computeDurationMinutes(rec);
       if (mins !== null) {
         stats.totalMinutes += mins;
         stats.hasTrackedDuration = true;
-      }
-      if (!stats.firstDate || rec.date < stats.firstDate) {
-        stats.firstDate = rec.date;
       }
       if (!stats.lastDate || rec.date > stats.lastDate) {
         stats.lastDate = rec.date;
@@ -420,21 +430,23 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
     const summaryHeader = [
       'Student Name',
-      'Meetings Attended (Since Sept 10)',
+      'Past Meetings (Sept 10 – Nov 20)',
+      'Website Meetings',
+      'Total Meetings Since Sept 10',
       'Total Time Here',
       'Total Hours (Decimal)',
-      'First Meeting',
       'Last Meeting',
     ];
 
     const summaryBody = Array.from(statsByMember.values())
-      .sort((a, b) => a.name.localeCompare(b.name))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName))
       .map((s) => [
-        s.name,
+        s.displayName,
+        s.pastMeetingsCount,
         s.dates.size,
+        s.pastMeetingsCount + s.dates.size,
         s.hasTrackedDuration ? formatMinutesLabel(s.totalMinutes) : s.dates.size > 0 ? '—' : '0m',
         s.hasTrackedDuration ? Number((s.totalMinutes / 60).toFixed(2)) : 0,
-        s.firstDate || '—',
         s.lastDate || '—',
       ]);
 

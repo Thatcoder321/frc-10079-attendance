@@ -37,7 +37,10 @@ import {
   timeToMinutes,
 } from './dateUtils';
 import { auth, db, googleProvider, isFirebaseConfigured } from './firebase';
-import type { ParsedPastAttendance } from './pastAttendanceCsv';
+import type {
+  ParsedPastAttendance,
+  ParsedPastMeetingCount,
+} from './pastAttendanceCsv';
 import type {
   AbsenceRecord,
   AdminUser,
@@ -1185,6 +1188,56 @@ export async function importPastAttendanceRecords(
     importedCount: toWrite.length,
     skippedCount,
   };
+}
+
+export async function importPastMeetingCounts(
+  counts: ParsedPastMeetingCount[]
+): Promise<{ importedCount: number }> {
+  const now = Date.now();
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    for (const item of counts) {
+      const existing = store.members.find((m) => m.id === item.memberKey);
+      if (existing) {
+        existing.fullName = item.fullName;
+        existing.pastMeetingsCount = item.pastMeetingsCount;
+      } else {
+        store.members.push({
+          id: item.memberKey,
+          name: item.memberName,
+          subteam: '',
+          fullName: item.fullName,
+          pastMeetingsCount: item.pastMeetingsCount,
+          createdAt: now,
+        });
+      }
+    }
+    writeDemoStore(store);
+    return { importedCount: counts.length };
+  }
+
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < counts.length; i += CHUNK_SIZE) {
+    const chunk = counts.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const item of chunk) {
+      batch.set(
+        doc(db, 'members', item.memberKey),
+        {
+          name: item.memberName,
+          fullName: item.fullName,
+          pastMeetingsCount: item.pastMeetingsCount,
+          subteam: '',
+          createdAt: now,
+        },
+        { merge: true }
+      );
+    }
+    await batch.commit();
+  }
+
+  return { importedCount: counts.length };
 }
 
 // ============================================================================

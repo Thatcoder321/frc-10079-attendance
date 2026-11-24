@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   importPastAttendanceRecords,
+  importPastMeetingCounts,
   syncGoogleSheets,
 } from '../lib/attendanceService';
 import {
@@ -90,8 +91,12 @@ export function ImportPastAttendanceDialog({
     }
   };
 
+  const hasImportableData = Boolean(
+    parsed && (parsed.records.length > 0 || parsed.summaryCounts.length > 0)
+  );
+
   const handleImport = async () => {
-    if (!parsed || parsed.records.length === 0) {
+    if (!parsed || !hasImportableData) {
       setError('Load or paste a valid CSV with at least one attendance entry first.');
       return;
     }
@@ -99,11 +104,24 @@ export function ImportPastAttendanceDialog({
     setError('');
     setImporting(true);
     try {
-      const { importedCount, skippedCount } = await importPastAttendanceRecords(parsed.records);
+      let importedCount = 0;
+      let skippedCount = 0;
+
+      if (parsed.format === 'summary') {
+        const res = await importPastMeetingCounts(parsed.summaryCounts);
+        importedCount = res.importedCount;
+      } else {
+        const res = await importPastAttendanceRecords(parsed.records);
+        importedCount = res.importedCount;
+        skippedCount = res.skippedCount;
+      }
+
       const sheetRes = await syncGoogleSheets();
 
       const parts = [
-        `Imported ${importedCount} past attendance ${importedCount === 1 ? 'record' : 'records'}`,
+        parsed.format === 'summary'
+          ? `Imported past meeting totals for ${importedCount} ${importedCount === 1 ? 'student' : 'students'}`
+          : `Imported ${importedCount} past attendance ${importedCount === 1 ? 'record' : 'records'}`,
       ];
       if (skippedCount > 0) {
         parts.push(`${skippedCount} skipped (live website check-ins kept)`);
@@ -216,10 +234,20 @@ export function ImportPastAttendanceDialog({
             <div className="rounded-md border border-outline bg-surface-canvas p-gutter-md flex flex-col gap-gutter-sm">
               <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
                 <span className="font-title text-title-sm text-on-surface">
-                  Preview ({parsed.format === 'matrix' ? 'Grid / Matrix' : parsed.format === 'log' ? 'Row Log' : 'Unrecognized'})
+                  Preview (
+                  {parsed.format === 'matrix'
+                    ? 'Grid / Matrix'
+                    : parsed.format === 'log'
+                      ? 'Row Log'
+                      : parsed.format === 'summary'
+                        ? 'Meeting Count Summary'
+                        : 'Unrecognized'}
+                  )
                 </span>
                 <span className="px-2.5 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">
-                  {parsed.records.length} records · {parsed.uniqueStudents} students · {parsed.uniqueDates} meetings
+                  {parsed.format === 'summary'
+                    ? `${parsed.summaryCounts.length} students · prior totals`
+                    : `${parsed.records.length} records · ${parsed.uniqueStudents} students · ${parsed.uniqueDates} meetings`}
                 </span>
               </div>
 
@@ -235,6 +263,29 @@ export function ImportPastAttendanceDialog({
                   {w}
                 </p>
               ))}
+
+              {parsed.format === 'summary' && parsed.summaryCounts.length > 0 && (
+                <div className="overflow-x-auto border border-outline rounded bg-surface">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-outline bg-surface-canvas">
+                        <th className="py-2 px-3 font-label text-label-sm text-on-surface-variant">Roster Name</th>
+                        <th className="py-2 px-3 font-label text-label-sm text-on-surface-variant">Full Name</th>
+                        <th className="py-2 px-3 font-label text-label-sm text-on-surface-variant">Past Meetings</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-outline">
+                      {parsed.summaryCounts.slice(0, 6).map((sc) => (
+                        <tr key={sc.memberKey}>
+                          <td className="py-1.5 px-3 font-body text-body-sm text-on-surface">{sc.memberName}</td>
+                          <td className="py-1.5 px-3 font-body text-body-sm text-on-surface-variant">{sc.fullName}</td>
+                          <td className="py-1.5 px-3 font-mono text-mono-sm text-on-surface">{sc.pastMeetingsCount}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
               {parsed.records.length > 0 && (
                 <div className="overflow-x-auto border border-outline rounded bg-surface">
@@ -286,7 +337,7 @@ export function ImportPastAttendanceDialog({
           </button>
           <button
             type="button"
-            disabled={importing || !parsed || parsed.records.length === 0}
+            disabled={importing || !hasImportableData}
             onClick={handleImport}
             className="inline-flex items-center gap-gutter-xs px-gutter-lg py-2 rounded-full bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors duration-state-change disabled:opacity-50"
           >

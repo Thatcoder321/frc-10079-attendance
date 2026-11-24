@@ -6,6 +6,8 @@ export interface TeamMember {
   id: string;
   name: string;
   subteam: string;
+  fullName?: string;
+  pastMeetingsCount?: number;
   createdAt: number;
 }
 
