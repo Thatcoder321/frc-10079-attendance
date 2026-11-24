@@ -1,4 +1,4 @@
-import { createSign } from 'node:crypto';
+import { createPrivateKey, createSign } from 'node:crypto';
 
 interface VercelRequestLike {
   method?: string;
@@ -53,9 +53,71 @@ function readSpreadsheetId(): string {
   return match ? match[1] : raw;
 }
 
-function normalizePrivateKey(raw: string): string {
-  const trimmed = raw.trim().replace(/^["']|["']$/g, '');
-  return trimmed.replace(/\\n/g, '\n');
+export function normalizePrivateKey(raw: string): string {
+  let value = raw.trim();
+  if (!value) return '';
+
+  // Handle full JSON object pasted into PRIVATE_KEY
+  if (value.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(value) as { private_key?: string };
+      if (parsed.private_key) {
+        value = parsed.private_key;
+      }
+    } catch {
+      // Continue with string cleanup
+    }
+  }
+
+  // Strip optional `"private_key":` prefix, trailing comma, and surrounding quotes
+  value = value
+    .replace(/^["']?private_key["']?\s*:\s*/i, '')
+    .trim()
+    .replace(/,\s*$/, '')
+    .replace(/^["']|["']$/g, '')
+    .trim();
+
+  // Handle double-escaped or single-escaped newlines (`\\n`, `\n`, `\r\n`)
+  value = value
+    .replace(/\\\\r\\\\n/g, '\n')
+    .replace(/\\\\n/g, '\n')
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\r\n/g, '\n');
+
+  // If the entire PEM itself was base64-encoded (without BEGIN header), decode it
+  if (!value.includes('BEGIN') && /^[A-Za-z0-9+/=\s]+$/.test(value) && value.length > 100) {
+    try {
+      const decoded = Buffer.from(value.replace(/\s+/g, ''), 'base64').toString('utf8');
+      if (decoded.includes('-----BEGIN') && decoded.includes('PRIVATE KEY-----')) {
+        value = decoded.replace(/\r\n/g, '\n').trim();
+      }
+    } catch {
+      // Ignore decode failure
+    }
+  }
+
+  // Re-wrap PEM cleanly at 64 chars per line in case spaces replaced newlines during copy/paste
+  const pemMatch = value.match(
+    /(-----BEGIN [A-Z0-9 ]+-----)([\s\S]+?)(-----END [A-Z0-9 ]+-----)/
+  );
+  if (pemMatch) {
+    const begin = pemMatch[1].trim();
+    const bodyClean = pemMatch[2].replace(/[^A-Za-z0-9+/=]/g, '');
+    const end = pemMatch[3].trim();
+    const wrapped = bodyClean.match(/.{1,64}/g)?.join('\n') ?? bodyClean;
+    return `${begin}\n${wrapped}\n${end}\n`;
+  }
+
+  return value;
+}
+
+export function isValidPemPrivateKey(key: string): boolean {
+  return (
+    key.includes('-----BEGIN') &&
+    key.includes('PRIVATE KEY-----') &&
+    key.includes('-----END')
+  );
 }
 
 function readServiceAccountCredentials(): { email: string; privateKey: string } {
@@ -105,10 +167,19 @@ async function getGoogleAccessToken(email: string, privateKey: string): Promise<
   );
 
   const unsignedJwt = `${header}.${claimSet}`;
+  let keyObj;
+  try {
+    keyObj = createPrivateKey({ key: privateKey, format: 'pem' });
+  } catch (err: unknown) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Invalid Google service account private key (${detail}). Paste the full "private_key" value (including -----BEGIN PRIVATE KEY----- ... -----END PRIVATE KEY-----) or use GOOGLE_SERVICE_ACCOUNT_JSON.`
+    );
+  }
   const signer = createSign('RSA-SHA256');
   signer.update(unsignedJwt);
   signer.end();
-  const signature = base64UrlEncode(signer.sign(privateKey));
+  const signature = base64UrlEncode(signer.sign(keyObj));
   const assertion = `${unsignedJwt}.${signature}`;
 
   const response = await fetch('https://oauth2.googleapis.com/token', {
@@ -280,6 +351,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   const timeZone = process.env.SHEETS_TIMEZONE?.trim() || 'America/Los_Angeles';
   const configured = Boolean(spreadsheetId && serviceAccountEmail && privateKey);
 
+  const privateKeyLooksValid = isValidPemPrivateKey(privateKey);
+
   if (req.method === 'GET') {
     res.status(200).json({
       ok: true,
@@ -287,6 +360,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       hasSpreadsheetId: Boolean(spreadsheetId),
       hasServiceAccountEmail: Boolean(serviceAccountEmail),
       hasPrivateKey: Boolean(privateKey),
+      privateKeyLooksValid,
       timezone: timeZone,
     });
     return;
@@ -304,6 +378,14 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       hasPrivateKey: Boolean(privateKey),
     });
     res.status(200).json({ synced: false, reason: 'sheets_not_configured' });
+    return;
+  }
+
+  if (!privateKeyLooksValid) {
+    const message =
+      'GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY is not a valid PEM private key (it must start with "-----BEGIN PRIVATE KEY-----"). Check that you copied "private_key" (not "private_key_id") from the downloaded JSON file, or paste the entire JSON file into GOOGLE_SERVICE_ACCOUNT_JSON.';
+    console.error('[sync-sheets] invalid private key format');
+    res.status(500).json({ synced: false, error: message });
     return;
   }
 
