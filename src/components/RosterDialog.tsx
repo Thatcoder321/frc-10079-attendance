@@ -147,7 +147,7 @@ export function RosterDialog({ open, onClose, members }: RosterDialogProps) {
           </div>
         </form>
 
-        <div className="overflow-y-auto px-gutter-lg py-gutter-sm flex-1">
+         <div className="overflow-y-auto px-gutter-lg py-gutter-sm flex-1">
           {members.length === 0 ? (
             <p className="py-gutter-lg text-center font-body text-body-sm text-on-surface-variant">
               No members on the roster yet. Add team members above.
