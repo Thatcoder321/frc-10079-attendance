@@ -1,0 +1,548 @@
+import { createSign } from 'node:crypto';
+
+interface VercelRequestLike {
+  method?: string;
+  body?: unknown;
+}
+
+interface VercelResponseLike {
+  status: (code: number) => VercelResponseLike;
+  json: (body: unknown) => void;
+}
+
+interface FirestoreValue {
+  stringValue?: string;
+  integerValue?: string;
+  doubleValue?: number;
+  booleanValue?: boolean;
+  nullValue?: null;
+}
+
+interface FirestoreDocument {
+  name: string;
+  fields?: Record<string, FirestoreValue>;
+}
+
+interface FirestoreListResponse {
+  documents?: FirestoreDocument[];
+  nextPageToken?: string;
+}
+
+interface ParsedAttendanceDoc {
+  id: string;
+  date: string;
+  memberKey: string;
+  memberName: string;
+  status: string;
+  enteredAt: number | null;
+  leftAt: number | null;
+  durationMinutes: number | null;
+  method: string;
+  forceSignedOut: boolean;
+  imported: boolean;
+}
+
+const SUMMARY_TAB = 'Summary';
+const LOG_TAB = 'Attendance Log';
+const GOOGLE_SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
+
+function readSpreadsheetId(): string {
+  const raw = process.env.GOOGLE_SHEETS_SPREADSHEET_ID?.trim() ?? '';
+  if (!raw) return '';
+  const match = raw.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  return match ? match[1] : raw;
+}
+
+function normalizePrivateKey(raw: string): string {
+  const trimmed = raw.trim().replace(/^["']|["']$/g, '');
+  return trimmed.replace(/\\n/g, '\n');
+}
+
+function readServiceAccountCredentials(): { email: string; privateKey: string } {
+  const jsonRaw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
+  if (jsonRaw) {
+    try {
+      const parsed = JSON.parse(jsonRaw) as {
+        client_email?: string;
+        private_key?: string;
+      };
+      if (parsed.client_email && parsed.private_key) {
+        return {
+          email: parsed.client_email.trim(),
+          privateKey: normalizePrivateKey(parsed.private_key),
+        };
+      }
+    } catch {
+      // Fall through to individual env vars
+    }
+  }
+
+  return {
+    email: process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL?.trim() ?? '',
+    privateKey: normalizePrivateKey(process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY ?? ''),
+  };
+}
+
+function base64UrlEncode(input: string | Buffer): string {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+async function getGoogleAccessToken(email: string, privateKey: string): Promise<string> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claimSet = base64UrlEncode(
+    JSON.stringify({
+      iss: email,
+      scope: GOOGLE_SHEETS_SCOPE,
+      aud: 'https://oauth2.googleapis.com/token',
+      exp: nowSec + 3600,
+      iat: nowSec,
+    })
+  );
+
+  const unsignedJwt = `${header}.${claimSet}`;
+  const signer = createSign('RSA-SHA256');
+  signer.update(unsignedJwt);
+  signer.end();
+  const signature = base64UrlEncode(signer.sign(privateKey));
+  const assertion = `${unsignedJwt}.${signature}`;
+
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }).toString(),
+  });
+
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(`Google OAuth token exchange failed (${response.status}): ${detail}`);
+  }
+
+  const data = (await response.json()) as { access_token?: string };
+  if (!data.access_token) {
+    throw new Error('Google OAuth response did not include an access token.');
+  }
+  return data.access_token;
+}
+
+function getStringField(fields: Record<string, FirestoreValue>, key: string): string {
+  return fields[key]?.stringValue?.trim() ?? '';
+}
+
+function getNumberField(fields: Record<string, FirestoreValue>, key: string): number | null {
+  const v = fields[key];
+  if (!v || v.nullValue !== undefined) return null;
+  if (v.integerValue !== undefined) {
+    const parsed = Number(v.integerValue);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (typeof v.doubleValue === 'number' && Number.isFinite(v.doubleValue)) {
+    return v.doubleValue;
+  }
+  return null;
+}
+
+function getBooleanField(fields: Record<string, FirestoreValue>, key: string): boolean {
+  return fields[key]?.booleanValue === true;
+}
+
+async function fetchAllFirestoreCollection(
+  projectId: string,
+  collectionName: string
+): Promise<FirestoreDocument[]> {
+  const docs: FirestoreDocument[] = [];
+  let pageToken = '';
+
+  do {
+    const url = new URL(
+      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${encodeURIComponent(collectionName)}`
+    );
+    url.searchParams.set('pageSize', '300');
+    if (pageToken) {
+      url.searchParams.set('pageToken', pageToken);
+    }
+
+    const response = await fetch(url.toString());
+    if (!response.ok) {
+      const detail = await response.text();
+      throw new Error(`Firestore read failed for ${collectionName} (${response.status}): ${detail}`);
+    }
+
+    const data = (await response.json()) as FirestoreListResponse;
+    if (Array.isArray(data.documents)) {
+      docs.push(...data.documents);
+    }
+    pageToken = data.nextPageToken ?? '';
+  } while (pageToken);
+
+  return docs;
+}
+
+function formatClockTime(ms: number | null, timeZone: string): string {
+  if (!ms) return '—';
+  return new Date(ms).toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone,
+  });
+}
+
+function formatMinutesLabel(minutes: number | null): string {
+  if (minutes === null || !Number.isFinite(minutes) || minutes < 0) return '—';
+  const rounded = Math.round(minutes);
+  if (rounded < 1) return '< 1m';
+  const hours = Math.floor(rounded / 60);
+  const mins = rounded % 60;
+  if (hours === 0) return `${mins}m`;
+  return `${hours}h ${String(mins).padStart(2, '0')}m`;
+}
+
+function computeDurationMinutes(rec: ParsedAttendanceDoc): number | null {
+  if (rec.enteredAt !== null && rec.leftAt !== null) {
+    return Math.max(0, Math.floor((rec.leftAt - rec.enteredAt) / 60000));
+  }
+  if (rec.durationMinutes !== null && rec.durationMinutes >= 0) {
+    return Math.round(rec.durationMinutes);
+  }
+  return null;
+}
+
+function formatStatusLabel(rec: ParsedAttendanceDoc): string {
+  if (rec.status === 'in') return 'In Building';
+  if (rec.forceSignedOut) return 'Auto Signed Out';
+  if (rec.imported) return 'Imported (Past)';
+  return 'Checked Out';
+}
+
+async function ensureTabsExist(
+  spreadsheetId: string,
+  accessToken: string,
+  tabTitles: string[]
+): Promise<void> {
+  const metaRes = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties(sheetId,title)`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+  if (!metaRes.ok) {
+    const detail = await metaRes.text();
+    throw new Error(`Unable to read Google Sheet metadata (${metaRes.status}): ${detail}`);
+  }
+
+  const meta = (await metaRes.json()) as {
+    sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
+  };
+  const existingTitles = new Set(
+    (meta.sheets ?? []).map((s) => s.properties?.title).filter((t): t is string => Boolean(t))
+  );
+
+  const missing = tabTitles.filter((title) => !existingTitles.has(title));
+  if (missing.length === 0) return;
+
+  const createRes = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        requests: missing.map((title) => ({
+          addSheet: {
+            properties: {
+              title,
+              gridProperties: { frozenRowCount: 1 },
+            },
+          },
+        })),
+      }),
+    }
+  );
+
+  if (!createRes.ok) {
+    const detail = await createRes.text();
+    throw new Error(`Unable to create Google Sheet tabs (${createRes.status}): ${detail}`);
+  }
+}
+
+export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
+  const spreadsheetId = readSpreadsheetId();
+  const { email: serviceAccountEmail, privateKey } = readServiceAccountCredentials();
+  const timeZone = process.env.SHEETS_TIMEZONE?.trim() || 'America/Los_Angeles';
+  const configured = Boolean(spreadsheetId && serviceAccountEmail && privateKey);
+
+  if (req.method === 'GET') {
+    res.status(200).json({
+      ok: true,
+      configured,
+      hasSpreadsheetId: Boolean(spreadsheetId),
+      hasServiceAccountEmail: Boolean(serviceAccountEmail),
+      hasPrivateKey: Boolean(privateKey),
+      timezone: timeZone,
+    });
+    return;
+  }
+
+  if (req.method !== 'POST') {
+    res.status(405).json({ synced: false, error: 'Method not allowed' });
+    return;
+  }
+
+  if (!configured) {
+    console.warn('[sync-sheets] skipped: sheets_not_configured', {
+      hasSpreadsheetId: Boolean(spreadsheetId),
+      hasServiceAccountEmail: Boolean(serviceAccountEmail),
+      hasPrivateKey: Boolean(privateKey),
+    });
+    res.status(200).json({ synced: false, reason: 'sheets_not_configured' });
+    return;
+  }
+
+  const projectId =
+    process.env.FIREBASE_PROJECT_ID?.trim() ||
+    process.env.VITE_FIREBASE_PROJECT_ID?.trim() ||
+    'docs10079';
+
+  try {
+    const [accessToken, attendanceDocs, memberDocs] = await Promise.all([
+      getGoogleAccessToken(serviceAccountEmail, privateKey),
+      fetchAllFirestoreCollection(projectId, 'attendance'),
+      fetchAllFirestoreCollection(projectId, 'members'),
+    ]);
+
+    const rosterMap = new Map<string, string>();
+    for (const doc of memberDocs) {
+      const fields = doc.fields ?? {};
+      const name = getStringField(fields, 'name');
+      const docId = doc.name.split('/').pop() ?? '';
+      if (docId && name) {
+        rosterMap.set(docId, name);
+      }
+    }
+
+    const parsedAttendance: ParsedAttendanceDoc[] = attendanceDocs
+      .map((doc) => {
+        const fields = doc.fields ?? {};
+        const docId = doc.name.split('/').pop() ?? doc.name;
+        const memberKey = getStringField(fields, 'memberKey');
+        const rawName = getStringField(fields, 'memberName');
+        const canonicalName = rosterMap.get(memberKey) ?? rawName;
+        return {
+          id: docId,
+          date: getStringField(fields, 'date'),
+          memberKey,
+          memberName: canonicalName,
+          status: getStringField(fields, 'status'),
+          enteredAt: getNumberField(fields, 'enteredAt'),
+          leftAt: getNumberField(fields, 'leftAt'),
+          durationMinutes: getNumberField(fields, 'durationMinutes'),
+          method: getStringField(fields, 'method'),
+          forceSignedOut: getBooleanField(fields, 'forceSignedOut'),
+          imported: getBooleanField(fields, 'imported'),
+        };
+      })
+      .filter(
+        (rec) =>
+          Boolean(rec.date) &&
+          Boolean(rec.memberKey) &&
+          Boolean(rec.memberName) &&
+          (rec.status === 'in' || rec.status === 'left')
+      );
+
+    // Sort chronologically first so running tally grows meeting-by-meeting since Sept 10
+    const chronological = [...parsedAttendance].sort((a, b) => {
+      const dateCmp = a.date.localeCompare(b.date);
+      if (dateCmp !== 0) return dateCmp;
+      return (a.enteredAt ?? 0) - (b.enteredAt ?? 0);
+    });
+
+    interface StudentStats {
+      name: string;
+      dates: Set<string>;
+      totalMinutes: number;
+      hasTrackedDuration: boolean;
+      firstDate: string;
+      lastDate: string;
+    }
+
+    const statsByMember = new Map<string, StudentStats>();
+    for (const [memberKey, name] of rosterMap.entries()) {
+      statsByMember.set(memberKey, {
+        name,
+        dates: new Set<string>(),
+        totalMinutes: 0,
+        hasTrackedDuration: false,
+        firstDate: '',
+        lastDate: '',
+      });
+    }
+
+    const runningTallyByRecordId = new Map<string, number>();
+
+    for (const rec of chronological) {
+      let stats = statsByMember.get(rec.memberKey);
+      if (!stats) {
+        stats = {
+          name: rec.memberName,
+          dates: new Set<string>(),
+          totalMinutes: 0,
+          hasTrackedDuration: false,
+          firstDate: '',
+          lastDate: '',
+        };
+        statsByMember.set(rec.memberKey, stats);
+      }
+
+      stats.dates.add(rec.date);
+      runningTallyByRecordId.set(rec.id, stats.dates.size);
+
+      const mins = computeDurationMinutes(rec);
+      if (mins !== null) {
+        stats.totalMinutes += mins;
+        stats.hasTrackedDuration = true;
+      }
+      if (!stats.firstDate || rec.date < stats.firstDate) {
+        stats.firstDate = rec.date;
+      }
+      if (!stats.lastDate || rec.date > stats.lastDate) {
+        stats.lastDate = rec.date;
+      }
+    }
+
+    const summaryHeader = [
+      'Student Name',
+      'Meetings Attended (Since Sept 10)',
+      'Total Time Here',
+      'Total Hours (Decimal)',
+      'First Meeting',
+      'Last Meeting',
+    ];
+
+    const summaryBody = Array.from(statsByMember.values())
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((s) => [
+        s.name,
+        s.dates.size,
+        s.hasTrackedDuration ? formatMinutesLabel(s.totalMinutes) : s.dates.size > 0 ? '—' : '0m',
+        s.hasTrackedDuration ? Number((s.totalMinutes / 60).toFixed(2)) : 0,
+        s.firstDate || '—',
+        s.lastDate || '—',
+      ]);
+
+    const logHeader = [
+      'Date',
+      'Name',
+      'Clock In Time',
+      'Clock Out Time',
+      'Time Here',
+      'Hours (Decimal)',
+      'Running Tally (Meetings Since Sept 10)',
+      'Status',
+    ];
+
+    const newestFirst = [...parsedAttendance].sort((a, b) => {
+      const dateCmp = b.date.localeCompare(a.date);
+      if (dateCmp !== 0) return dateCmp;
+      return a.memberName.localeCompare(b.memberName);
+    });
+
+    const logBody = newestFirst.map((rec) => {
+      const mins = computeDurationMinutes(rec);
+      const tally = runningTallyByRecordId.get(rec.id) ?? 1;
+      const clockOutLabel =
+        rec.status === 'in'
+          ? 'In Building'
+          : rec.leftAt
+            ? formatClockTime(rec.leftAt, timeZone)
+            : '—';
+
+      return [
+        rec.date,
+        rec.memberName,
+        formatClockTime(rec.enteredAt, timeZone),
+        clockOutLabel,
+        rec.status === 'in' ? 'In Progress' : formatMinutesLabel(mins),
+        mins !== null ? Number((mins / 60).toFixed(2)) : '',
+        tally,
+        formatStatusLabel(rec),
+      ];
+    });
+
+    await ensureTabsExist(spreadsheetId, accessToken, [SUMMARY_TAB, LOG_TAB]);
+
+    const clearRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchClear`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ranges: [`${SUMMARY_TAB}!A:Z`, `'${LOG_TAB}'!A:Z`],
+        }),
+      }
+    );
+    if (!clearRes.ok) {
+      const detail = await clearRes.text();
+      throw new Error(`Unable to clear Google Sheet ranges (${clearRes.status}): ${detail}`);
+    }
+
+    const updateRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          valueInputOption: 'USER_ENTERED',
+          data: [
+            {
+              range: `${SUMMARY_TAB}!A1`,
+              values: [summaryHeader, ...summaryBody],
+            },
+            {
+              range: `'${LOG_TAB}'!A1`,
+              values: [logHeader, ...logBody],
+            },
+          ],
+        }),
+      }
+    );
+
+    if (!updateRes.ok) {
+      const detail = await updateRes.text();
+      throw new Error(`Unable to update Google Sheet values (${updateRes.status}): ${detail}`);
+    }
+
+    const updatedAt = Date.now();
+    console.log('[sync-sheets] synced', {
+      summaryRows: summaryBody.length,
+      logRows: logBody.length,
+    });
+
+    res.status(200).json({
+      synced: true,
+      summaryRows: summaryBody.length,
+      logRows: logBody.length,
+      updatedAt,
+    });
+  } catch (err: unknown) {
+    console.error('[sync-sheets] failed:', err);
+    res.status(500).json({
+      synced: false,
+      error: err instanceof Error ? err.message : 'Google Sheets sync failed',
+    });
+  }
+}

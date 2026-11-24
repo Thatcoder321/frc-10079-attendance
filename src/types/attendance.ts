@@ -20,6 +20,8 @@ export interface AttendanceRecord {
   leftAt: number | null;
   method: VerificationMethod | null;
   forceSignedOut?: boolean;
+  durationMinutes?: number | null;
+  imported?: boolean;
   absenceReason?: string;
   absenceNote?: string;
   updatedAt: number;

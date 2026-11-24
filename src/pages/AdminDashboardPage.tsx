@@ -5,6 +5,7 @@ import {
   CheckInFullscreenDialog,
   type CheckInFullscreenHandle,
 } from '../components/CheckInFullscreenDialog';
+import { ImportPastAttendanceDialog } from '../components/ImportPastAttendanceDialog';
 import { RosterDialog } from '../components/RosterDialog';
 import { ScheduleDialog } from '../components/ScheduleDialog';
 import { StatusBadge } from '../components/StatusBadge';
@@ -24,6 +25,7 @@ import {
   subscribeAttendanceForDate,
   subscribeDailyCode,
   subscribeMembers,
+  syncGoogleSheets,
 } from '../lib/attendanceService';
 import {
   formatDisplayDate,
@@ -56,8 +58,19 @@ interface MergedLogRow {
   forceSignedOut: boolean;
   enteredAt: number | null;
   leftAt: number | null;
+  durationMinutes: number | null;
+  imported: boolean;
   methodText: string;
   rawRecord: AttendanceRecord | null;
+}
+
+function formatFallbackMinutes(minutes: number | null): string {
+  if (minutes === null || minutes < 0) return '—';
+  const rounded = Math.round(minutes);
+  if (rounded < 1) return '< 1m';
+  const hours = Math.floor(rounded / 60);
+  const mins = rounded % 60;
+  return hours === 0 ? `${mins}m` : `${hours}h ${String(mins).padStart(2, '0')}m`;
 }
 
 export function AdminDashboardPage() {
@@ -81,6 +94,12 @@ export function AdminDashboardPage() {
   const fullscreenDialogRef = useRef<CheckInFullscreenHandle>(null);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [syncingSheets, setSyncingSheets] = useState(false);
+  const [sheetsBanner, setSheetsBanner] = useState<{
+    type: 'success' | 'info' | 'error';
+    message: string;
+  } | null>(null);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [countdown, setCountdown] = useState(() => getTimeUntilMidnight());
@@ -160,7 +179,7 @@ export function AdminDashboardPage() {
     const map = new Map<string, MergedLogRow>();
 
     for (const r of records) {
-      const baseMethod = formatMethodLabel(r.method);
+      const baseMethod = r.imported ? 'Imported (Past)' : formatMethodLabel(r.method);
       const isForced = Boolean(r.status === 'left' && r.forceSignedOut);
       map.set(r.memberKey, {
         id: r.id,
@@ -171,6 +190,8 @@ export function AdminDashboardPage() {
         forceSignedOut: isForced,
         enteredAt: r.enteredAt,
         leftAt: r.leftAt,
+        durationMinutes: r.durationMinutes ?? null,
+        imported: Boolean(r.imported),
         methodText: isForced ? `${baseMethod} · Force sign-out (${forceLabel})` : baseMethod,
         rawRecord: r,
       });
@@ -188,6 +209,8 @@ export function AdminDashboardPage() {
           forceSignedOut: false,
           enteredAt: null,
           leftAt: null,
+          durationMinutes: null,
+          imported: false,
           methodText: a.note ? `Absence (${a.reason}: ${a.note})` : `Absence (${a.reason})`,
           rawRecord: null,
         });
@@ -297,7 +320,9 @@ export function AdminDashboardPage() {
               : 'Absent',
           formatTime(row.enteredAt),
           formatTime(row.leftAt),
-          formatDuration(row.enteredAt, row.leftAt, cappedNowMs),
+          row.enteredAt
+            ? formatDuration(row.enteredAt, row.leftAt, cappedNowMs)
+            : formatFallbackMinutes(row.durationMinutes),
           row.methodText,
         ]
           .map(escapeCsv)
@@ -314,6 +339,38 @@ export function AdminDashboardPage() {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+  };
+
+  const handleSyncSheets = async () => {
+    setSyncingSheets(true);
+    setSheetsBanner(null);
+    try {
+      const res = await syncGoogleSheets();
+      if (res.synced) {
+        setSheetsBanner({
+          type: 'success',
+          message: `Google Sheet updated (${res.summaryRows ?? 0} students, ${res.logRows ?? 0} attendance rows).`,
+        });
+      } else if (res.error) {
+        setSheetsBanner({
+          type: 'error',
+          message: res.error,
+        });
+      } else {
+        setSheetsBanner({
+          type: 'info',
+          message:
+            'Google Sheets sync is not configured in Vercel yet. Add GOOGLE_SHEETS_SPREADSHEET_ID, GOOGLE_SERVICE_ACCOUNT_EMAIL, and GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY in Vercel Environment Variables.',
+        });
+      }
+    } catch (err: unknown) {
+      setSheetsBanner({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Unable to sync Google Sheets.',
+      });
+    } finally {
+      setSyncingSheets(false);
+    }
   };
 
   const handleSignOut = async () => {
@@ -660,6 +717,29 @@ export function AdminDashboardPage() {
 
               <button
                 type="button"
+                onClick={() => setImportOpen(true)}
+                className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong hover:bg-surface-hover font-label text-label-md whitespace-nowrap transition-colors duration-state-change"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  upload_file
+                </span>
+                <span>Import Past CSV</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={syncingSheets}
+                onClick={handleSyncSheets}
+                className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong hover:bg-surface-hover font-label text-label-md whitespace-nowrap transition-colors duration-state-change disabled:opacity-60"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  sync
+                </span>
+                <span>{syncingSheets ? 'Syncing Sheets...' : 'Sync Sheets'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleExportCsv}
                 className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change"
               >
@@ -670,6 +750,40 @@ export function AdminDashboardPage() {
               </button>
             </div>
           </div>
+
+          {sheetsBanner && (
+            <div
+              role={sheetsBanner.type === 'error' ? 'alert' : 'status'}
+              className={`px-gutter-md sm:px-gutter-lg py-3 border-b border-outline flex items-center justify-between gap-gutter-md ${
+                sheetsBanner.type === 'success'
+                  ? 'bg-primary-container/60 text-on-primary-container'
+                  : sheetsBanner.type === 'error'
+                    ? 'bg-surface-canvas text-on-surface'
+                    : 'bg-surface-canvas text-on-surface-variant'
+              }`}
+            >
+              <div className="flex items-center gap-gutter-xs min-w-0">
+                <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+                  {sheetsBanner.type === 'success'
+                    ? 'check_circle'
+                    : sheetsBanner.type === 'error'
+                      ? 'error'
+                      : 'info'}
+                </span>
+                <p className="font-body text-body-sm">{sheetsBanner.message}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSheetsBanner(null)}
+                aria-label="Dismiss notification"
+                className="w-7 h-7 rounded-full inline-flex items-center justify-center hover:bg-surface-hover shrink-0"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  close
+                </span>
+              </button>
+            </div>
+          )}
 
           {/* Responsive Table Container */}
           <div className="overflow-x-auto">
@@ -753,7 +867,9 @@ export function AdminDashboardPage() {
                                 : 'text-on-surface-variant'
                           }`}
                         >
-                          {formatDuration(row.enteredAt, row.leftAt, cappedNowMs)}
+                          {row.enteredAt
+                            ? formatDuration(row.enteredAt, row.leftAt, cappedNowMs)
+                            : formatFallbackMinutes(row.durationMinutes)}
                         </span>
                       </td>
                       <td className="py-3.5 px-gutter-md sm:px-gutter-lg">
@@ -937,6 +1053,13 @@ export function AdminDashboardPage() {
         onClose={() => setScheduleOpen(false)}
         schedule={schedule}
         adminEmail={admin.email}
+      />
+
+      <ImportPastAttendanceDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        members={members}
+        onImported={(message) => setSheetsBanner({ type: 'success', message })}
       />
     </div>
   );

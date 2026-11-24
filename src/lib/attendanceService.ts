@@ -13,6 +13,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   orderBy,
   query,
@@ -36,6 +37,7 @@ import {
   timeToMinutes,
 } from './dateUtils';
 import { auth, db, googleProvider, isFirebaseConfigured } from './firebase';
+import type { ParsedPastAttendance } from './pastAttendanceCsv';
 import type {
   AbsenceRecord,
   AdminUser,
@@ -732,6 +734,7 @@ export async function autoForceSignOutExpired(
     );
   }
   await batch.commit();
+  triggerSheetsSyncInBackground();
   return expired.length;
 }
 
@@ -888,6 +891,7 @@ export async function submitCheckIn(input: CheckActionInput): Promise<Attendance
   }
 
   cacheVerification({ date: input.dateKey, method: input.method, code: cleanCode });
+  triggerSheetsSyncInBackground();
   return { id: docId, ...recordData };
 }
 
@@ -997,6 +1001,7 @@ export async function submitCheckOut(input: {
   }
 
   cacheVerification({ date: input.dateKey, method, code });
+  triggerSheetsSyncInBackground();
   return { id: docId, ...recordData };
 }
 
@@ -1036,6 +1041,7 @@ export async function adminCheckOutMember(
     },
     { merge: true }
   );
+  triggerSheetsSyncInBackground();
 }
 
 export async function deleteAttendanceRecord(recordId: string): Promise<void> {
@@ -1048,6 +1054,137 @@ export async function deleteAttendanceRecord(recordId: string): Promise<void> {
     return;
   }
   await deleteDoc(doc(db, 'attendance', recordId));
+  triggerSheetsSyncInBackground();
+}
+
+// ============================================================================
+// Google Sheets Sync & Past Attendance Import
+// ============================================================================
+export interface SheetsSyncResult {
+  synced: boolean;
+  summaryRows?: number;
+  logRows?: number;
+  updatedAt?: number;
+  reason?: string;
+  error?: string;
+}
+
+export async function syncGoogleSheets(): Promise<SheetsSyncResult> {
+  if (!isFirebaseConfigured) {
+    return { synced: false, reason: 'demo_mode' };
+  }
+
+  const response = await fetch('/api/sync-sheets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+  const data = (await response.json().catch(() => null)) as SheetsSyncResult | null;
+  if (!response.ok) {
+    return {
+      synced: false,
+      error: data?.error || `Sync failed (${response.status})`,
+    };
+  }
+  return data ?? { synced: false, reason: 'unknown' };
+}
+
+function triggerSheetsSyncInBackground(): void {
+  if (!isFirebaseConfigured) return;
+  void syncGoogleSheets().catch(() => {
+    // Firestore save succeeded; Sheets sync failures must not interrupt check-in/out.
+  });
+}
+
+export async function importPastAttendanceRecords(
+  records: ParsedPastAttendance[],
+  options: { overwriteExisting?: boolean } = {}
+): Promise<{ importedCount: number; skippedCount: number }> {
+  const overwriteExisting = options.overwriteExisting === true;
+  const now = Date.now();
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    let importedCount = 0;
+    let skippedCount = 0;
+    for (const rec of records) {
+      const docId = `${rec.date}_${rec.memberKey}`;
+      const existing = store.attendance[docId];
+      if (existing && !existing.imported && !overwriteExisting) {
+        skippedCount++;
+        continue;
+      }
+      store.attendance[docId] = {
+        id: docId,
+        date: rec.date,
+        memberKey: rec.memberKey,
+        memberName: rec.memberName,
+        subteam: existing?.subteam || 'Member',
+        status: 'left',
+        enteredAt: rec.enteredAt ?? null,
+        leftAt: rec.leftAt ?? null,
+        durationMinutes: rec.durationMinutes ?? null,
+        method: 'Admin',
+        forceSignedOut: false,
+        imported: true,
+        updatedAt: now,
+      };
+      importedCount++;
+    }
+    writeDemoStore(store);
+    return { importedCount, skippedCount };
+  }
+
+  const existingSnap = await getDocs(collection(db, 'attendance'));
+  const existingNonImported = new Set<string>();
+  if (!overwriteExisting) {
+    for (const d of existingSnap.docs) {
+      const data = d.data() as { imported?: boolean };
+      if (!data.imported) {
+        existingNonImported.add(d.id);
+      }
+    }
+  }
+
+  const toWrite: Array<{ docId: string; rec: ParsedPastAttendance }> = [];
+  let skippedCount = 0;
+
+  for (const rec of records) {
+    const docId = `${rec.date}_${rec.memberKey}`;
+    if (existingNonImported.has(docId)) {
+      skippedCount++;
+      continue;
+    }
+    toWrite.push({ docId, rec });
+  }
+
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < toWrite.length; i += CHUNK_SIZE) {
+    const chunk = toWrite.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const { docId, rec } of chunk) {
+      batch.set(doc(db, 'attendance', docId), {
+        date: rec.date,
+        memberKey: rec.memberKey,
+        memberName: rec.memberName,
+        subteam: 'Member',
+        status: 'left',
+        enteredAt: rec.enteredAt ?? null,
+        leftAt: rec.leftAt ?? null,
+        durationMinutes: rec.durationMinutes ?? null,
+        method: 'Admin',
+        forceSignedOut: false,
+        imported: true,
+        updatedAt: now,
+      });
+    }
+    await batch.commit();
+  }
+
+  return {
+    importedCount: toWrite.length,
+    skippedCount,
+  };
 }
 
 // ============================================================================
