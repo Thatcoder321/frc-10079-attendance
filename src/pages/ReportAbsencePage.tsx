@@ -19,11 +19,9 @@ import {
   getNextMeetingDateKey,
   getUpcomingMeetingDateKey,
   isMeetingDay,
-  slugifyMemberKey,
   useCurrentDateKey,
 } from '../lib/dateUtils';
-import { getLastInitial, resolveTypedMember } from '../lib/memberMatcher';
-import { loadSavedMember } from '../lib/memberStorage';
+import { loadSavedMember, saveSelectedMember } from '../lib/memberStorage';
 import type {
   AbsenceRecord,
   EmailNotificationSettings,
@@ -62,11 +60,9 @@ export function ReportAbsencePage() {
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
 
-  const [memberInput, setMemberInput] = useState(() => {
-    const saved = loadSavedMember();
-    return saved?.isManualMode ? saved.manualName : '';
-  });
-  const [lastInitial, setLastInitial] = useState('');
+  const [selectedMemberId, setSelectedMemberId] = useState<string>(
+    () => loadSavedMember()?.selectedMemberId ?? ''
+  );
   const [rosterPickerOpen, setRosterPickerOpen] = useState(false);
 
   const [meetingDate, setMeetingDate] = useState(upcomingMeetingKey);
@@ -85,14 +81,9 @@ export function ReportAbsencePage() {
   useEffect(() => {
     const unsubMembers = subscribeMembers((list) => {
       setMembers(list);
-      setMemberInput((prev) => {
-        if (prev) return prev;
-        const saved = loadSavedMember();
-        if (saved?.selectedMemberId) {
-          const match = list.find((m) => m.id === saved.selectedMemberId);
-          if (match) return match.name;
-        }
-        return list[0]?.name || '';
+      setSelectedMemberId((prev) => {
+        if (prev && list.some((m) => m.id === prev)) return prev;
+        return list[0]?.id || '';
       });
     });
     const unsubAbsences = subscribeAbsences(setAbsences);
@@ -103,6 +94,10 @@ export function ReportAbsencePage() {
       unsubEmail();
     };
   }, []);
+
+  useEffect(() => {
+    saveSelectedMember({ isManualMode: false, selectedMemberId, manualName: '' });
+  }, [selectedMemberId]);
 
   useEffect(() => {
     const dialog = confirmDialogRef.current;
@@ -145,32 +140,25 @@ export function ReportAbsencePage() {
     };
   }, []);
 
-  const typedMatch = useMemo(
-    () => resolveTypedMember(memberInput, lastInitial, members),
-    [lastInitial, memberInput, members]
+  const selectedRosterMember = useMemo(
+    () => members.find((m) => m.id === selectedMemberId) ?? null,
+    [members, selectedMemberId]
   );
 
   const resolvedMember = useMemo(() => {
-    if (typedMatch.kind === 'roster') {
+    if (!selectedRosterMember) {
       return {
-        name: typedMatch.member.name,
-        key: typedMatch.member.id,
-        subteam: typedMatch.member.subteam,
-      };
-    }
-    if (typedMatch.kind === 'guest') {
-      return {
-        name: typedMatch.displayName,
-        key: typedMatch.memberKey,
+        name: '',
+        key: '',
         subteam: 'Member',
       };
     }
     return {
-      name: memberInput.trim(),
-      key: memberInput.trim() ? slugifyMemberKey(memberInput) : '',
-      subteam: 'Member',
+      name: selectedRosterMember.name,
+      key: selectedRosterMember.id,
+      subteam: selectedRosterMember.subteam,
     };
-  }, [memberInput, typedMatch]);
+  }, [selectedRosterMember]);
 
   const selectedDateIsMeeting = useMemo(
     () => Boolean(meetingDate && isMeetingDay(meetingDate, schedule)),
@@ -201,18 +189,8 @@ export function ReportAbsencePage() {
     e.preventDefault();
     setFeedback(null);
 
-    if (typedMatch.kind === 'ambiguous') {
-      setFeedback({
-        type: 'error',
-        message: typedMatch.needsFullLastName
-          ? `Multiple members named "${typedMatch.firstName}" share that initial. Tap your name below or type your full last name.`
-          : `Multiple members are named "${typedMatch.firstName}". Enter the first letter of your last name or tap your name below.`,
-      });
-      return;
-    }
-
-    if (!resolvedMember.name) {
-      setFeedback({ type: 'error', message: 'Please pick or enter your name.' });
+    if (!selectedRosterMember) {
+      setFeedback({ type: 'error', message: 'Please pick your name from the roster.' });
       return;
     }
 
@@ -303,121 +281,28 @@ export function ReportAbsencePage() {
           </header>
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-gutter-lg">
-            {/* Member Name + Roster Overlay Trigger */}
+            {/* Roster Overlay Picker (Roster-only) */}
             <div className="flex flex-col gap-gutter-sm">
-              <div className="flex items-center justify-between gap-gutter-sm">
-                <label htmlFor="absence-member-input" className="font-label text-label-md text-on-surface">
-                  Member Name
-                </label>
-                {members.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setRosterPickerOpen(true)}
-                    className="inline-flex items-center gap-gutter-xs text-on-primary-container hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
-                  >
-                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                      groups
-                    </span>
-                    <span className="font-label text-label-sm">Pick from roster</span>
-                  </button>
-                )}
-              </div>
+              <label htmlFor="absence-roster-btn" className="font-label text-label-md text-on-surface">
+                Member Name
+              </label>
 
-              <input
-                id="absence-member-input"
-                name="memberName"
-                type="text"
-                required
-                value={memberInput}
-                onChange={(e) => {
-                  const nextVal = e.target.value;
-                  const prevFirst = memberInput.trim().split(' ')[0]?.toLowerCase() || '';
-                  const nextFirst = nextVal.trim().split(' ')[0]?.toLowerCase() || '';
-                  if (prevFirst !== nextFirst) {
-                    setLastInitial('');
-                  }
-                  setMemberInput(nextVal);
-                }}
-                placeholder="Type your name or click Pick from roster"
-                autoComplete="name"
-                className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change"
-              />
-
-              {typedMatch.kind === 'roster' && (
-                <div className="rounded-md bg-primary-container border border-primary/20 px-gutter-md py-2 flex items-center justify-between gap-gutter-sm">
-                  <span className="font-body text-body-sm text-on-primary-container">
-                    Matched on roster: <strong>{typedMatch.member.name}</strong>
+              <button
+                id="absence-roster-btn"
+                type="button"
+                onClick={() => setRosterPickerOpen(true)}
+                className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-left flex items-center justify-between gap-gutter-sm focus-visible:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 transition-colors duration-state-change"
+              >
+                <span className="font-body text-body-md text-on-surface truncate">
+                  {selectedRosterMember ? selectedRosterMember.name : 'Choose your name from the roster'}
+                </span>
+                <span className="inline-flex items-center gap-1 font-label text-label-sm text-on-primary-container shrink-0">
+                  <span>Pick from roster</span>
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    chevron_right
                   </span>
-                  <span
-                    className="material-symbols-outlined text-[18px] text-on-primary-container shrink-0"
-                    aria-hidden="true"
-                  >
-                    check_circle
-                  </span>
-                </div>
-              )}
-
-              {typedMatch.kind === 'ambiguous' && (
-                <div
-                  role="region"
-                  aria-label="Disambiguate duplicate first name"
-                  className="rounded-md bg-surface-canvas border border-outline-strong p-gutter-md flex flex-col gap-gutter-sm"
-                >
-                  <div className="flex flex-col gap-gutter-xs">
-                    <span className="font-label text-label-md text-on-surface">
-                      Multiple members are named “{typedMatch.firstName}”
-                    </span>
-                    <p className="font-body text-body-sm text-on-surface-variant">
-                      {typedMatch.needsFullLastName
-                        ? 'More than one person shares that initial. Tap your name below or type more of your last name:'
-                        : 'Enter the first letter of your last name, or tap your name below:'}
-                    </p>
-                  </div>
-
-                  {!typedMatch.needsFullLastName && (
-                    <div className="flex items-center gap-gutter-sm">
-                      <label
-                        htmlFor="absence-last-initial"
-                        className="font-label text-label-sm text-on-surface"
-                      >
-                        First letter of last name:
-                      </label>
-                      <input
-                        id="absence-last-initial"
-                        type="text"
-                        maxLength={1}
-                        autoFocus
-                        autoCapitalize="characters"
-                        value={lastInitial}
-                        onChange={(e) =>
-                          setLastInitial(e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase())
-                        }
-                        placeholder="?"
-                        className="w-12 h-11 text-center rounded bg-surface border border-outline-strong font-mono text-title-lg uppercase text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
-                      />
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center gap-gutter-xs">
-                    {typedMatch.candidates.map((candidate) => (
-                      <button
-                        key={candidate.id}
-                        type="button"
-                        onClick={() => {
-                          setMemberInput(candidate.name);
-                          setLastInitial('');
-                        }}
-                        className="inline-flex items-center gap-gutter-xs px-3 py-1.5 rounded-full bg-surface border border-outline hover:border-primary hover:bg-primary-container font-label text-label-sm text-on-surface transition-colors duration-state-change"
-                      >
-                        <span className="font-mono text-on-primary-container">
-                          {getLastInitial(candidate.name) || '·'}
-                        </span>
-                        <span>{candidate.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+                </span>
+              </button>
             </div>
 
             {/* Meeting Date (Date Picker + Monday/Thursday Quick-Select Pills) */}
@@ -444,7 +329,7 @@ export function ReportAbsencePage() {
                     science
                   </span>
                   <span className="font-body text-body-sm">
-                    Email Test Mode is active — you can report an absence for any day.
+                    Email Test Mode is active, you can report an absence for any day.
                   </span>
                 </div>
               )}
@@ -627,15 +512,10 @@ export function ReportAbsencePage() {
         open={rosterPickerOpen}
         onClose={() => setRosterPickerOpen(false)}
         members={members}
-        selectedMemberId={typedMatch.kind === 'roster' ? typedMatch.member.id : undefined}
+        selectedMemberId={selectedMemberId}
+        allowManual={false}
         onSelectMember={(member) => {
-          setMemberInput(member.name);
-          setLastInitial('');
-          setFeedback(null);
-        }}
-        onChooseManual={() => {
-          setMemberInput('');
-          setLastInitial('');
+          setSelectedMemberId(member.id);
           setFeedback(null);
         }}
       />
