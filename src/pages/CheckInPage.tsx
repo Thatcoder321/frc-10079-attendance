@@ -11,7 +11,7 @@ import {
   normalizeAttendanceRecord,
   submitCheckIn,
   submitCheckOut,
-  subscribeAbsences,
+  subscribeAbsencesForMember,
   subscribeAttendanceForDate,
   subscribeMembers,
 } from '../lib/attendanceService';
@@ -91,13 +91,12 @@ export function CheckInPage() {
   }, [selectedMemberId]);
 
   useEffect(() => {
-    const unsubAttendance = subscribeAttendanceForDate(todayKey, setRawRecords);
-    const unsubAbsences = subscribeAbsences(setAbsences);
-    return () => {
-      unsubAttendance();
-      unsubAbsences();
-    };
+    return subscribeAttendanceForDate(todayKey, setRawRecords);
   }, [todayKey]);
+
+  useEffect(() => {
+    return subscribeAbsencesForMember(selectedMemberId, setAbsences);
+  }, [selectedMemberId]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -277,8 +276,6 @@ export function CheckInPage() {
   const getRosterMemberStatus = (member: TeamMember): { status: AttendanceStatus; forceSignedOut?: boolean } => {
     const rec = records.find((r) => r.memberKey === member.id);
     if (rec) return { status: rec.status, forceSignedOut: rec.forceSignedOut };
-    const abs = absences.find((a) => a.date === todayKey && a.memberKey === member.id);
-    if (abs) return { status: 'absent' };
     return { status: 'none' };
   };
 

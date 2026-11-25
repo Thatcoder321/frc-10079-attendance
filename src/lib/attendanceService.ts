@@ -1375,6 +1375,39 @@ export function subscribeAbsences(cb: (absences: AbsenceRecord[]) => void): () =
   });
 }
 
+export function subscribeAbsencesForMember(
+  memberKey: string,
+  cb: (absences: AbsenceRecord[]) => void
+): () => void {
+  const cleanKey = memberKey.trim();
+  if (!cleanKey) {
+    cb([]);
+    return () => {};
+  }
+
+  if (!isFirebaseConfigured || !db) {
+    const emit = () => {
+      const list = readDemoStore()
+        .absences.filter((a) => a.memberKey === cleanKey)
+        .sort((a, b) => a.date.localeCompare(b.date));
+      cb(list);
+    };
+    emit();
+    return subscribeDemo(emit);
+  }
+
+  const q = query(collection(db, 'absences'), where('memberKey', '==', cleanKey));
+  return onSnapshot(q, (snap) => {
+    const list = snap.docs
+      .map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<AbsenceRecord, 'id'>),
+      }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    cb(list);
+  });
+}
+
 export async function submitAbsence(input: {
   date: string;
   memberName: string;

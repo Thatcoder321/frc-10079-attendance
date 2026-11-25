@@ -6,7 +6,7 @@ import {
   DEFAULT_EMAIL_SETTINGS,
   cancelAbsence,
   submitAbsence,
-  subscribeAbsences,
+  subscribeAbsencesForMember,
   subscribeEmailSettings,
   subscribeMembers,
 } from '../lib/attendanceService';
@@ -71,7 +71,6 @@ export function ReportAbsencePage() {
 
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const [showAllUpcoming, setShowAllUpcoming] = useState(false);
   const [emailSettings, setEmailSettings] = useState<EmailNotificationSettings>(
     DEFAULT_EMAIL_SETTINGS
   );
@@ -86,14 +85,16 @@ export function ReportAbsencePage() {
         return list[0]?.id || '';
       });
     });
-    const unsubAbsences = subscribeAbsences(setAbsences);
     const unsubEmail = subscribeEmailSettings(setEmailSettings);
     return () => {
       unsubMembers();
-      unsubAbsences();
       unsubEmail();
     };
   }, []);
+
+  useEffect(() => {
+    return subscribeAbsencesForMember(selectedMemberId, setAbsences);
+  }, [selectedMemberId]);
 
   useEffect(() => {
     saveSelectedMember({ isManualMode: false, selectedMemberId, manualName: '' });
@@ -178,12 +179,9 @@ export function ReportAbsencePage() {
   }, [emailSettings.testMode, schedule, upcomingMeetingKey]);
 
   const upcomingAbsences = useMemo(() => {
-    const futureOrToday = absences.filter((a) => a.date >= todayKey);
-    if (showAllUpcoming || !resolvedMember.key) {
-      return futureOrToday;
-    }
-    return futureOrToday.filter((a) => a.memberKey === resolvedMember.key);
-  }, [absences, resolvedMember.key, showAllUpcoming, todayKey]);
+    if (!resolvedMember.key) return [];
+    return absences.filter((a) => a.date >= todayKey && a.memberKey === resolvedMember.key);
+  }, [absences, resolvedMember.key, todayKey]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -451,29 +449,22 @@ export function ReportAbsencePage() {
           </form>
         </article>
 
-        {/* Compact Card: Your Upcoming Absences */}
+        {/* Compact Card: Your Upcoming Absences (Strictly scoped to selected roster member) */}
         <article className="bg-surface border border-outline rounded-lg p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-md">
           <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
             <div className="flex items-center gap-gutter-sm">
               <h2 className="font-title text-title-md text-on-surface">
-                {showAllUpcoming ? 'All Upcoming Absences' : 'Your Upcoming Absences'}
+                {resolvedMember.name ? `${resolvedMember.name}’s Upcoming Absences` : 'Your Upcoming Absences'}
               </h2>
               <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant">
                 {upcomingAbsences.length} reported
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowAllUpcoming((prev) => !prev)}
-              className="font-label text-label-sm text-on-primary-container hover:underline underline-offset-4"
-            >
-              {showAllUpcoming ? 'Filter to selected member' : 'Show all team absences'}
-            </button>
           </header>
 
           {upcomingAbsences.length === 0 ? (
             <p className="py-gutter-md font-body text-body-sm text-on-surface-variant">
-              No upcoming absences reported{!showAllUpcoming && resolvedMember.name ? ` for ${resolvedMember.name}` : ''}.
+              No upcoming absences reported{resolvedMember.name ? ` for ${resolvedMember.name}` : ''}.
             </p>
           ) : (
             <ul className="flex flex-col divide-y divide-outline">
@@ -485,7 +476,6 @@ export function ReportAbsencePage() {
                   <div className="flex flex-col gap-gutter-xs">
                     <span className="font-mono text-mono-md tabular-nums text-on-surface">
                       {formatShortDate(item.date)} · Build Meeting
-                      {showAllUpcoming ? ` · ${item.memberName}` : ''}
                     </span>
                     <span className="font-body text-body-sm text-on-surface-variant">
                       {item.note ? `${item.reason} · ${item.note}` : item.reason}
