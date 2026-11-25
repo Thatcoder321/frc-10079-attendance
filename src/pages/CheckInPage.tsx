@@ -30,7 +30,6 @@ import {
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import { isFirebaseConfigured } from '../lib/firebase';
-import { getLastInitial, resolveTypedMember } from '../lib/memberMatcher';
 import { loadSavedMember, saveSelectedMember } from '../lib/memberStorage';
 import type { AbsenceRecord, AttendanceRecord, AttendanceStatus, TeamMember } from '../types/attendance';
 
@@ -44,13 +43,6 @@ export function CheckInPage() {
   const [selectedMemberId, setSelectedMemberId] = useState<string>(
     () => loadSavedMember()?.selectedMemberId ?? ''
   );
-  const [isManualMode, setIsManualMode] = useState<boolean>(
-    () => loadSavedMember()?.isManualMode ?? false
-  );
-  const [manualName, setManualName] = useState<string>(
-    () => loadSavedMember()?.manualName ?? ''
-  );
-  const [lastInitial, setLastInitial] = useState('');
   const [rosterPickerOpen, setRosterPickerOpen] = useState(false);
 
   const [verifyMode, setVerifyMode] = useState<'qr' | 'pin'>('qr');
@@ -86,10 +78,6 @@ export function CheckInPage() {
   useEffect(() => {
     const unsubMembers = subscribeMembers((list) => {
       setMembers(list);
-      if (list.length === 0) {
-        setIsManualMode(true);
-        return;
-      }
       setSelectedMemberId((prev) => {
         if (prev && list.some((m) => m.id === prev)) return prev;
         return list[0]?.id || '';
@@ -99,8 +87,8 @@ export function CheckInPage() {
   }, []);
 
   useEffect(() => {
-    saveSelectedMember({ isManualMode, selectedMemberId, manualName });
-  }, [isManualMode, selectedMemberId, manualName]);
+    saveSelectedMember({ isManualMode: false, selectedMemberId, manualName: '' });
+  }, [selectedMemberId]);
 
   useEffect(() => {
     const unsubAttendance = subscribeAttendanceForDate(todayKey, setRawRecords);
@@ -141,55 +129,18 @@ export function CheckInPage() {
     [nowMs, schedule]
   );
 
-  const typedMatch = useMemo(() => {
-    if (!isManualMode) return null;
-    return resolveTypedMember(manualName, lastInitial, members);
-  }, [isManualMode, lastInitial, manualName, members]);
-
   const activeMember = useMemo(() => {
-    if (isManualMode) {
-      if (!typedMatch || typedMatch.kind === 'empty') {
-        return { name: 'Guest Member', key: '', subteam: 'Member', hasName: false, isAmbiguous: false };
-      }
-      if (typedMatch.kind === 'roster') {
-        return {
-          name: typedMatch.member.name,
-          key: typedMatch.member.id,
-          subteam: typedMatch.member.subteam,
-          hasName: true,
-          isAmbiguous: false,
-        };
-      }
-      if (typedMatch.kind === 'ambiguous') {
-        return {
-          name: typedMatch.firstName,
-          key: '',
-          subteam: 'Member',
-          hasName: false,
-          isAmbiguous: true,
-        };
-      }
-      return {
-        name: typedMatch.displayName,
-        key: typedMatch.memberKey,
-        subteam: 'Member',
-        hasName: true,
-        isAmbiguous: false,
-      };
-    }
-
     const found = members.find((m) => m.id === selectedMemberId);
     if (!found) {
-      return { name: 'Select your name', key: '', subteam: 'Member', hasName: false, isAmbiguous: false };
+      return { name: 'Select your name', key: '', subteam: 'Member', hasName: false };
     }
     return {
       name: found.name,
       key: found.id,
       subteam: found.subteam,
       hasName: true,
-      isAmbiguous: false,
     };
-  }, [isManualMode, members, selectedMemberId, typedMatch]);
+  }, [members, selectedMemberId]);
 
   const selectedRosterMember = useMemo(
     () => members.find((m) => m.id === selectedMemberId) ?? null,
@@ -234,17 +185,8 @@ export function CheckInPage() {
 
   const handleCheckIn = async () => {
     setFeedback(null);
-    if (activeMember.isAmbiguous && typedMatch?.kind === 'ambiguous') {
-      setFeedback({
-        type: 'error',
-        message: typedMatch.needsFullLastName
-          ? `Multiple members named "${typedMatch.firstName}" share that initial. Tap your name below or type your full last name.`
-          : `Multiple members are named "${typedMatch.firstName}". Enter the first letter of your last name or pick your name below.`,
-      });
-      return;
-    }
     if (!activeMember.hasName) {
-      setFeedback({ type: 'error', message: 'Pick your name from the roster or enter it manually.' });
+      setFeedback({ type: 'error', message: 'Pick your name from the roster before checking in.' });
       return;
     }
 
@@ -287,17 +229,8 @@ export function CheckInPage() {
 
   const handleCheckOut = async () => {
     setFeedback(null);
-    if (activeMember.isAmbiguous && typedMatch?.kind === 'ambiguous') {
-      setFeedback({
-        type: 'error',
-        message: typedMatch.needsFullLastName
-          ? `Multiple members named "${typedMatch.firstName}" share that initial. Tap your name below or type your full last name.`
-          : `Multiple members are named "${typedMatch.firstName}". Enter the first letter of your last name or pick your name below.`,
-      });
-      return;
-    }
     if (!activeMember.hasName) {
-      setFeedback({ type: 'error', message: 'Pick or enter your name before checking out.' });
+      setFeedback({ type: 'error', message: 'Pick your name from the roster before checking out.' });
       return;
     }
 
@@ -447,158 +380,31 @@ export function CheckInPage() {
             </div>
           )}
 
-          {/* Roster Overlay Picker OR Manual Name Entry */}
+          {/* Roster Overlay Picker (Roster-only) */}
           <div className="flex flex-col gap-gutter-sm">
-            <div className="flex items-center justify-between gap-gutter-sm">
-              <label
-                htmlFor={isManualMode ? 'manual-name-input' : 'open-roster-btn'}
-                className="font-label text-label-md text-on-surface"
-              >
-                Team Member
-              </label>
-              {members.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFeedback(null);
-                    if (isManualMode) {
-                      setRosterPickerOpen(true);
-                    } else {
-                      setIsManualMode(true);
-                      setLastInitial('');
-                    }
-                  }}
-                  className="inline-flex items-center gap-gutter-xs text-on-primary-container hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
-                >
-                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                    {isManualMode ? 'groups' : 'edit'}
-                  </span>
-                  <span className="font-label text-label-sm">
-                    {isManualMode ? 'Pick from roster' : 'Enter name manually'}
-                  </span>
-                </button>
-              )}
-            </div>
+            <label
+              htmlFor="open-roster-btn"
+              className="font-label text-label-md text-on-surface"
+            >
+              Team Member
+            </label>
 
-            {!isManualMode ? (
-              <button
-                id="open-roster-btn"
-                type="button"
-                onClick={() => setRosterPickerOpen(true)}
-                className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-left flex items-center justify-between gap-gutter-sm focus-visible:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 transition-colors duration-state-change"
-              >
-                <span className="font-body text-body-lg text-on-surface truncate">
-                  {selectedRosterMember ? selectedRosterMember.name : 'Choose your name from the roster'}
+            <button
+              id="open-roster-btn"
+              type="button"
+              onClick={() => setRosterPickerOpen(true)}
+              className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-left flex items-center justify-between gap-gutter-sm focus-visible:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 transition-colors duration-state-change"
+            >
+              <span className="font-body text-body-lg text-on-surface truncate">
+                {selectedRosterMember ? selectedRosterMember.name : 'Choose your name from the roster'}
+              </span>
+              <span className="inline-flex items-center gap-1 font-label text-label-sm text-on-primary-container shrink-0">
+                <span>Pick from roster</span>
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  chevron_right
                 </span>
-                <span className="inline-flex items-center gap-1 font-label text-label-sm text-on-primary-container shrink-0">
-                  <span>Change</span>
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                    chevron_right
-                  </span>
-                </span>
-              </button>
-            ) : (
-              <div className="flex flex-col gap-gutter-sm">
-                <input
-                  id="manual-name-input"
-                  type="text"
-                  value={manualName}
-                  onChange={(e) => {
-                    const nextVal = e.target.value;
-                    const prevFirst = manualName.trim().split(' ')[0]?.toLowerCase() || '';
-                    const nextFirst = nextVal.trim().split(' ')[0]?.toLowerCase() || '';
-                    if (prevFirst !== nextFirst) {
-                      setLastInitial('');
-                    }
-                    setManualName(nextVal);
-                  }}
-                  placeholder="Type your name (e.g., Nethul)"
-                  autoComplete="name"
-                  className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-body-lg text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change"
-                />
-
-                {typedMatch?.kind === 'roster' ? (
-                  <div className="rounded-md bg-primary-container border border-primary/20 px-gutter-md py-2 flex items-center justify-between gap-gutter-sm">
-                    <span className="font-body text-body-sm text-on-primary-container">
-                      Matched on roster: <strong>{typedMatch.member.name}</strong>
-                    </span>
-                    <span
-                      className="material-symbols-outlined text-[18px] text-on-primary-container shrink-0"
-                      aria-hidden="true"
-                    >
-                      check_circle
-                    </span>
-                  </div>
-                ) : typedMatch?.kind === 'ambiguous' ? (
-                  <div
-                    role="region"
-                    aria-label="Disambiguate duplicate first name"
-                    className="rounded-md bg-surface-canvas border border-outline-strong p-gutter-md flex flex-col gap-gutter-sm"
-                  >
-                    <div className="flex flex-col gap-gutter-xs">
-                      <span className="font-label text-label-md text-on-surface">
-                        Multiple members are named “{typedMatch.firstName}”
-                      </span>
-                      <p className="font-body text-body-sm text-on-surface-variant">
-                        {typedMatch.needsFullLastName
-                          ? 'More than one person shares that initial. Tap your name below or type more of your last name:'
-                          : 'Enter the first letter of your last name, or tap your name below:'}
-                      </p>
-                    </div>
-
-                    {!typedMatch.needsFullLastName && (
-                      <div className="flex items-center gap-gutter-sm">
-                        <label
-                          htmlFor="checkin-last-initial"
-                          className="font-label text-label-sm text-on-surface"
-                        >
-                          First letter of last name:
-                        </label>
-                        <input
-                          id="checkin-last-initial"
-                          type="text"
-                          maxLength={1}
-                          autoFocus
-                          autoCapitalize="characters"
-                          value={lastInitial}
-                          onChange={(e) =>
-                            setLastInitial(e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase())
-                          }
-                          placeholder="?"
-                          className="w-12 h-11 text-center rounded bg-surface border border-outline-strong font-mono text-title-lg uppercase text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
-                        />
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-gutter-xs">
-                      {typedMatch.candidates.map((candidate) => (
-                        <button
-                          key={candidate.id}
-                          type="button"
-                          onClick={() => {
-                            setIsManualMode(false);
-                            setSelectedMemberId(candidate.id);
-                            setManualName(candidate.name);
-                            setLastInitial('');
-                            setFeedback(null);
-                          }}
-                          className="inline-flex items-center gap-gutter-xs px-3 py-1.5 rounded-full bg-surface border border-outline hover:border-primary hover:bg-primary-container font-label text-label-sm text-on-surface transition-colors duration-state-change"
-                        >
-                          <span className="font-mono text-on-primary-container">
-                            {getLastInitial(candidate.name) || '·'}
-                          </span>
-                          <span>{candidate.name}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  <span className="font-body text-body-sm text-on-surface-variant">
-                    Not on the roster yet? Type your name above and tap Check In.
-                  </span>
-                )}
-              </div>
-            )}
+              </span>
+            </button>
           </div>
 
           {/* Dual Action Buttons */}
@@ -839,16 +645,10 @@ export function CheckInPage() {
         open={rosterPickerOpen}
         onClose={() => setRosterPickerOpen(false)}
         members={members}
-        selectedMemberId={!isManualMode ? selectedMemberId : undefined}
+        selectedMemberId={selectedMemberId}
+        allowManual={false}
         onSelectMember={(member) => {
-          setIsManualMode(false);
           setSelectedMemberId(member.id);
-          setLastInitial('');
-          setFeedback(null);
-        }}
-        onChooseManual={() => {
-          setIsManualMode(true);
-          setLastInitial('');
           setFeedback(null);
         }}
         getStatus={getRosterMemberStatus}

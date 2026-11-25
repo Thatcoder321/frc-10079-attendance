@@ -65,3 +65,13 @@ export interface MeetingSchedule {
   updatedAt?: number;
   updatedBy?: string;
 }
+
+export type AbsenceEmailMode = 'digest' | 'individual';
+
+export interface EmailNotificationSettings {
+  mode: AbsenceEmailMode;
+  testMode: boolean;
+  testModeOnlyMe: boolean;
+  updatedAt?: number;
+  updatedBy?: string;
+}

@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { RosterPickerDialog } from '../components/RosterPickerDialog';
 import { StatusBadge } from '../components/StatusBadge';
 import { TopNav } from '../components/TopNav';
 import {
+  DEFAULT_EMAIL_SETTINGS,
   cancelAbsence,
   submitAbsence,
   subscribeAbsences,
+  subscribeEmailSettings,
   subscribeMembers,
 } from '../lib/attendanceService';
 import { useSchedule } from '../context/ScheduleContext';
@@ -22,7 +24,11 @@ import {
 } from '../lib/dateUtils';
 import { getLastInitial, resolveTypedMember } from '../lib/memberMatcher';
 import { loadSavedMember } from '../lib/memberStorage';
-import type { AbsenceRecord, TeamMember } from '../types/attendance';
+import type {
+  AbsenceRecord,
+  EmailNotificationSettings,
+  TeamMember,
+} from '../types/attendance';
 
 const REASON_OPTIONS = [
   'Illness',
@@ -70,6 +76,11 @@ export function ReportAbsencePage() {
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [showAllUpcoming, setShowAllUpcoming] = useState(false);
+  const [emailSettings, setEmailSettings] = useState<EmailNotificationSettings>(
+    DEFAULT_EMAIL_SETTINGS
+  );
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const confirmDialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const unsubMembers = subscribeMembers((list) => {
@@ -85,9 +96,52 @@ export function ReportAbsencePage() {
       });
     });
     const unsubAbsences = subscribeAbsences(setAbsences);
+    const unsubEmail = subscribeEmailSettings(setEmailSettings);
     return () => {
       unsubMembers();
       unsubAbsences();
+      unsubEmail();
+    };
+  }, []);
+
+  useEffect(() => {
+    const dialog = confirmDialogRef.current;
+    if (!dialog) return;
+    if (confirmOpen && !dialog.open) {
+      dialog.showModal();
+    } else if (!confirmOpen && dialog.open) {
+      dialog.close();
+    }
+  }, [confirmOpen]);
+
+  useEffect(() => {
+    const dialog = confirmDialogRef.current;
+    if (!dialog) return;
+
+    const handleClose = () => {
+      dialog.returnValue = '';
+      setConfirmOpen(false);
+    };
+
+    let pressedOutside = false;
+    const isOutside = (e: PointerEvent) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      pressedOutside = isOutside(e);
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (pressedOutside && isOutside(e)) dialog.close();
+    };
+
+    dialog.addEventListener('close', handleClose);
+    dialog.addEventListener('pointerdown', onPointerDown);
+    dialog.addEventListener('pointerup', onPointerUp);
+    return () => {
+      dialog.removeEventListener('close', handleClose);
+      dialog.removeEventListener('pointerdown', onPointerDown);
+      dialog.removeEventListener('pointerup', onPointerUp);
     };
   }, []);
 
@@ -122,16 +176,18 @@ export function ReportAbsencePage() {
     () => Boolean(meetingDate && isMeetingDay(meetingDate, schedule)),
     [meetingDate, schedule]
   );
+  const selectedDateAllowed = selectedDateIsMeeting || emailSettings.testMode;
 
   // If schedule changes and the current default date is no longer a meeting day, snap to upcomingMeetingKey
   useEffect(() => {
+    if (emailSettings.testMode) return;
     setMeetingDate((prev) => {
       if (!prev || !isMeetingDay(prev, schedule)) {
         return upcomingMeetingKey;
       }
       return prev;
     });
-  }, [schedule, upcomingMeetingKey]);
+  }, [emailSettings.testMode, schedule, upcomingMeetingKey]);
 
   const upcomingAbsences = useMemo(() => {
     const futureOrToday = absences.filter((a) => a.date >= todayKey);
@@ -141,7 +197,7 @@ export function ReportAbsencePage() {
     return futureOrToday.filter((a) => a.memberKey === resolvedMember.key);
   }, [absences, resolvedMember.key, showAllUpcoming, todayKey]);
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     setFeedback(null);
 
@@ -160,7 +216,7 @@ export function ReportAbsencePage() {
       return;
     }
 
-    if (!isMeetingDay(meetingDate, schedule)) {
+    if (!emailSettings.testMode && !isMeetingDay(meetingDate, schedule)) {
       setFeedback({
         type: 'error',
         message: `Meetings are only held on ${daysLong}. Please select a scheduled meeting day.`,
@@ -168,6 +224,12 @@ export function ReportAbsencePage() {
       return;
     }
 
+    setConfirmOpen(true);
+  };
+
+  const handleConfirmedSubmit = async () => {
+    setConfirmOpen(false);
+    setFeedback(null);
     setSubmitting(true);
     try {
       await submitAbsence({
@@ -177,40 +239,44 @@ export function ReportAbsencePage() {
         reason,
         note,
         schedule,
+        allowAnyDate: emailSettings.testMode,
       });
 
-      let notifiedByEmail = false;
-      try {
-        const response = await fetch('/api/notify-absence', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            date: meetingDate,
-            memberName: resolvedMember.name,
-            reason,
-            note,
-          }),
-        });
-        const data = (await response.json().catch(() => null)) as
-          | { sent?: boolean; reason?: string; error?: string }
-          | null;
-        if (response.ok) {
-          notifiedByEmail = Boolean(data?.sent);
-          if (!notifiedByEmail) {
-            console.warn('[notify-absence] email not sent:', data);
+      let emailSummarySuffix = '.';
+      if (emailSettings.mode === 'individual') {
+        try {
+          const response = await fetch('/api/notify-absence', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              type: 'individual',
+              date: meetingDate,
+              memberName: resolvedMember.name,
+              reason,
+              note,
+            }),
+          });
+          const data = (await response.json().catch(() => null)) as
+            | { sent?: boolean; queuedForDigest?: boolean; testMode?: boolean }
+            | null;
+          if (response.ok && data?.sent) {
+            emailSummarySuffix = data.testMode
+              ? ' — test email sent.'
+              : ' — mentors notified by email.';
+          } else if (response.ok && data?.queuedForDigest) {
+            emailSummarySuffix = ' — included in the meeting’s mentor absence summary email.';
           }
-        } else {
-          console.warn('[notify-absence] endpoint returned', response.status, data);
+        } catch (notifyErr: unknown) {
+          console.warn('[notify-absence] request failed:', notifyErr);
         }
-      } catch (notifyErr: unknown) {
-        // Absence is already saved in Firestore; email failures must not block submission.
-        console.warn('[notify-absence] request failed:', notifyErr);
+      } else {
+        emailSummarySuffix = ' — included in the meeting’s mentor absence summary email.';
       }
 
       setNote('');
       setFeedback({
         type: 'success',
-        message: `Absence reported for ${resolvedMember.name} on ${formatShortDate(meetingDate)}${notifiedByEmail ? ' — mentors notified by email.' : '.'}`,
+        message: `Absence reported for ${resolvedMember.name} on ${formatShortDate(meetingDate)}${emailSummarySuffix}`,
       });
     } catch (err: unknown) {
       setFeedback({
@@ -372,7 +438,18 @@ export function ReportAbsencePage() {
                 Meetings are held {scheduleLabel}.
               </span>
 
-              {!selectedDateIsMeeting && meetingDate && (
+              {emailSettings.testMode && (
+                <div className="rounded-md bg-primary-container/60 border border-primary/30 px-gutter-md py-2 flex items-center gap-gutter-xs text-on-primary-container">
+                  <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+                    science
+                  </span>
+                  <span className="font-body text-body-sm">
+                    Email Test Mode is active — you can report an absence for any day.
+                  </span>
+                </div>
+              )}
+
+              {!selectedDateAllowed && meetingDate && (
                 <div
                   role="alert"
                   className="rounded-md bg-surface-canvas border border-outline-strong px-gutter-md py-2.5 flex items-center gap-gutter-sm"
@@ -478,7 +555,7 @@ export function ReportAbsencePage() {
             <footer className="flex items-center justify-end pt-gutter-sm border-t border-outline">
               <button
                 type="submit"
-                disabled={submitting || !selectedDateIsMeeting}
+                disabled={submitting || !selectedDateAllowed}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-3.5 rounded-full bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <span className="font-label text-label-lg">
@@ -562,6 +639,88 @@ export function ReportAbsencePage() {
           setFeedback(null);
         }}
       />
+
+      <dialog
+        ref={confirmDialogRef}
+        aria-labelledby="confirm-absence-title"
+        className="m-auto w-[min(92vw,460px)] rounded-lg bg-surface text-on-surface border border-outline p-0 overflow-hidden"
+      >
+        <div className="flex flex-col">
+          <header className="px-gutter-lg py-gutter-md border-b border-outline flex items-center justify-between gap-gutter-md">
+            <div className="flex items-center gap-gutter-sm">
+              <span className="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">
+                mail
+              </span>
+              <h2 id="confirm-absence-title" className="font-title text-title-lg text-on-surface">
+                Confirm Absence Report
+              </h2>
+            </div>
+            <button
+              type="button"
+              aria-label="Close confirmation"
+              onClick={() => confirmDialogRef.current?.close()}
+              className="w-8 h-8 rounded-full inline-flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-hover"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                close
+              </span>
+            </button>
+          </header>
+
+          <div className="p-gutter-lg flex flex-col gap-gutter-md">
+            <p className="font-body text-body-md text-on-surface">
+              Are you sure you want to submit this absence? This will notify team mentors by email.
+            </p>
+
+            <div className="rounded-md bg-surface-canvas border border-outline p-gutter-md flex flex-col gap-gutter-xs text-body-sm">
+              <div className="flex justify-between gap-gutter-sm">
+                <span className="text-on-surface-variant">Member</span>
+                <span className="font-medium text-on-surface">{resolvedMember.name}</span>
+              </div>
+              <div className="flex justify-between gap-gutter-sm">
+                <span className="text-on-surface-variant">Meeting Date</span>
+                <span className="font-mono text-mono-sm text-on-surface">
+                  {formatShortDate(meetingDate)} ({meetingDate})
+                </span>
+              </div>
+              <div className="flex justify-between gap-gutter-sm">
+                <span className="text-on-surface-variant">Reason</span>
+                <span className="font-medium text-on-surface">{reason}</span>
+              </div>
+              {note.trim() && (
+                <div className="flex flex-col gap-0.5 pt-1 border-t border-outline mt-1">
+                  <span className="text-on-surface-variant">Notes</span>
+                  <span className="text-on-surface">{note.trim()}</span>
+                </div>
+              )}
+            </div>
+
+            <p className="font-body text-body-sm text-on-surface-variant">
+              {emailSettings.mode === 'individual'
+                ? 'An email notification will be sent to mentors right away.'
+                : 'Your absence will be included in the mentor absence summary email for this meeting.'}
+            </p>
+          </div>
+
+          <footer className="px-gutter-lg py-gutter-md border-t border-outline flex items-center justify-end gap-gutter-sm bg-surface-canvas">
+            <button
+              type="button"
+              onClick={() => confirmDialogRef.current?.close()}
+              className="px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong font-label text-label-md"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={handleConfirmedSubmit}
+              className="px-gutter-lg py-2 rounded-full bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors duration-state-change disabled:opacity-60"
+            >
+              Yes, Submit Absence
+            </button>
+          </footer>
+        </div>
+      </dialog>
     </div>
   );
 }

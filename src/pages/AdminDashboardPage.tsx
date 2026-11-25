@@ -5,6 +5,7 @@ import {
   CheckInFullscreenDialog,
   type CheckInFullscreenHandle,
 } from '../components/CheckInFullscreenDialog';
+import { EmailSettingsDialog } from '../components/EmailSettingsDialog';
 import { ImportPastAttendanceDialog } from '../components/ImportPastAttendanceDialog';
 import { RosterDialog } from '../components/RosterDialog';
 import { ScheduleDialog } from '../components/ScheduleDialog';
@@ -12,6 +13,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useSchedule } from '../context/ScheduleContext';
 import {
+  DEFAULT_EMAIL_SETTINGS,
   adminCheckOutMember,
   autoForceSignOutExpired,
   cancelAbsence,
@@ -24,6 +26,7 @@ import {
   subscribeAbsences,
   subscribeAttendanceForDate,
   subscribeDailyCode,
+  subscribeEmailSettings,
   subscribeMembers,
   syncGoogleSheets,
 } from '../lib/attendanceService';
@@ -44,6 +47,7 @@ import type {
   AttendanceRecord,
   AttendanceStatus,
   DailyCode,
+  EmailNotificationSettings,
   TeamMember,
 } from '../types/attendance';
 
@@ -95,6 +99,10 @@ export function AdminDashboardPage() {
   const [rosterOpen, setRosterOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [emailSettingsOpen, setEmailSettingsOpen] = useState(false);
+  const [emailSettings, setEmailSettings] = useState<EmailNotificationSettings>(
+    DEFAULT_EMAIL_SETTINGS
+  );
   const [syncingSheets, setSyncingSheets] = useState(false);
   const [sheetsBanner, setSheetsBanner] = useState<{
     type: 'success' | 'info' | 'error';
@@ -144,10 +152,12 @@ export function AdminDashboardPage() {
     const unsubAtt = subscribeAttendanceForDate(selectedDate, setRawRecords);
     const unsubAbs = subscribeAbsences(setAbsences);
     const unsubMem = subscribeMembers(setMembers);
+    const unsubEmail = subscribeEmailSettings(setEmailSettings);
     return () => {
       unsubAtt();
       unsubAbs();
       unsubMem();
+      unsubEmail();
     };
   }, [admin, selectedDate]);
 
@@ -940,13 +950,29 @@ export function AdminDashboardPage() {
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowAllAbsences((prev) => !prev)}
-              className="inline-flex items-center px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change"
-            >
-              {showAllAbsences ? 'Upcoming only' : 'Show past absences'}
-            </button>
+            <div className="flex flex-wrap items-center gap-gutter-sm">
+              <span className="px-3 py-1.5 rounded-full bg-surface-canvas border border-outline font-label text-label-sm text-on-surface-variant">
+                {emailSettings.mode === 'digest' ? 'Mass Email Mode' : 'Individual Email Mode'}
+                {emailSettings.testMode ? ' · Test Mode' : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => setEmailSettingsOpen(true)}
+                className="inline-flex items-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  mail
+                </span>
+                <span>Email Settings</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAllAbsences((prev) => !prev)}
+                className="inline-flex items-center px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change"
+              >
+                {showAllAbsences ? 'Upcoming only' : 'Show past absences'}
+              </button>
+            </div>
           </div>
 
           <div className="overflow-x-auto">
@@ -1060,6 +1086,16 @@ export function AdminDashboardPage() {
         onClose={() => setImportOpen(false)}
         members={members}
         onImported={(message) => setSheetsBanner({ type: 'success', message })}
+      />
+
+      <EmailSettingsDialog
+        open={emailSettingsOpen}
+        onClose={() => setEmailSettingsOpen(false)}
+        settings={emailSettings}
+        schedule={schedule}
+        absences={absences}
+        adminEmail={admin.email}
+        onSent={(message) => setSheetsBanner({ type: 'success', message })}
       />
     </div>
   );

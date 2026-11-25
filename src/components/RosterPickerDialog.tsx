@@ -8,7 +8,8 @@ interface RosterPickerDialogProps {
   members: TeamMember[];
   selectedMemberId?: string;
   onSelectMember: (member: TeamMember) => void;
-  onChooseManual: () => void;
+  onChooseManual?: () => void;
+  allowManual?: boolean;
   getStatus?: (member: TeamMember) => { status: AttendanceStatus; forceSignedOut?: boolean };
 }
 
@@ -19,6 +20,7 @@ export function RosterPickerDialog({
   selectedMemberId,
   onSelectMember,
   onChooseManual,
+  allowManual = true,
   getStatus,
 }: RosterPickerDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -68,10 +70,16 @@ export function RosterPickerDialog({
     };
   }, [onClose]);
 
+  const canEnterManually = allowManual && Boolean(onChooseManual);
+
   const filteredMembers = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return members;
-    return members.filter((m) => m.name.toLowerCase().includes(q));
+    return members.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        (m.fullName?.toLowerCase().includes(q) ?? false)
+    );
   }, [members, search]);
 
   return (
@@ -133,19 +141,25 @@ export function RosterPickerDialog({
                   ? 'No members have been added to the roster yet.'
                   : `No roster member matches "${search.trim()}".`}
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  onChooseManual();
-                  dialogRef.current?.close();
-                }}
-                className="inline-flex items-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors duration-state-change"
-              >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  edit
-                </span>
-                <span>Enter name manually</span>
-              </button>
+              {canEnterManually && onChooseManual ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChooseManual();
+                    dialogRef.current?.close();
+                  }}
+                  className="inline-flex items-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors duration-state-change"
+                >
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    edit
+                  </span>
+                  <span>Enter name manually</span>
+                </button>
+              ) : (
+                <p className="font-body text-body-sm text-on-surface-variant">
+                  Don’t see your name? Ask a mentor or admin to add you to the roster.
+                </p>
+              )}
             </div>
           ) : (
             <ul className="flex flex-col gap-1" role="listbox" aria-label="Team 10079 Roster">
@@ -198,24 +212,32 @@ export function RosterPickerDialog({
           )}
         </div>
 
-        {/* Footer: Switch to Manual Entry */}
+        {/* Footer */}
         <footer className="px-gutter-lg py-gutter-md border-t border-outline bg-surface-canvas flex flex-wrap items-center justify-between gap-gutter-sm shrink-0">
-          <span className="font-body text-body-sm text-on-surface-variant">
-            Not on the roster?
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              onChooseManual();
-              dialogRef.current?.close();
-            }}
-            className="inline-flex items-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change"
-          >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              edit
+          {canEnterManually && onChooseManual ? (
+            <>
+              <span className="font-body text-body-sm text-on-surface-variant">
+                Not on the roster?
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onChooseManual();
+                  dialogRef.current?.close();
+                }}
+                className="inline-flex items-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  edit
+                </span>
+                <span>Enter name manually</span>
+              </button>
+            </>
+          ) : (
+            <span className="font-body text-body-sm text-on-surface-variant">
+              Don’t see your name? Ask a mentor or admin to add you to the roster.
             </span>
-            <span>Enter name manually</span>
-          </button>
+          )}
         </footer>
       </div>
     </dialog>

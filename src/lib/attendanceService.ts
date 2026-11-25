@@ -42,10 +42,12 @@ import type {
   ParsedPastMeetingCount,
 } from './pastAttendanceCsv';
 import type {
+  AbsenceEmailMode,
   AbsenceRecord,
   AdminUser,
   AttendanceRecord,
   DailyCode,
+  EmailNotificationSettings,
   MeetingSchedule,
   TeamMember,
   VerificationMethod,
@@ -64,6 +66,7 @@ interface DemoStore {
   attendance: Record<string, AttendanceRecord>; // key: `${date}_${memberKey}`
   absences: AbsenceRecord[];
   schedule?: MeetingSchedule;
+  emailSettings?: EmailNotificationSettings;
   demoAdmin: AdminUser | null;
 }
 
@@ -664,6 +667,115 @@ export async function saveSchedule(
 
   await setDoc(doc(db, 'settings', 'schedule'), nextSchedule);
   return nextSchedule;
+}
+
+// ============================================================================
+// Email Notification Settings & Mass Absence Digest
+// ============================================================================
+export const DEFAULT_EMAIL_SETTINGS: EmailNotificationSettings = {
+  mode: 'digest',
+  testMode: false,
+  testModeOnlyMe: true,
+};
+
+function normalizeEmailSettings(
+  raw?: Partial<EmailNotificationSettings> | null
+): EmailNotificationSettings {
+  if (!raw) return { ...DEFAULT_EMAIL_SETTINGS };
+  const mode: AbsenceEmailMode = raw.mode === 'individual' ? 'individual' : 'digest';
+  return {
+    mode,
+    testMode: Boolean(raw.testMode),
+    testModeOnlyMe: raw.testModeOnlyMe === undefined ? true : Boolean(raw.testModeOnlyMe),
+    updatedAt: raw.updatedAt,
+    updatedBy: raw.updatedBy,
+  };
+}
+
+export function subscribeEmailSettings(
+  cb: (settings: EmailNotificationSettings) => void
+): () => void {
+  if (!isFirebaseConfigured || !db) {
+    const emit = () => cb(normalizeEmailSettings(readDemoStore().emailSettings));
+    emit();
+    return subscribeDemo(emit);
+  }
+
+  return onSnapshot(
+    doc(db, 'settings', 'emailNotifications'),
+    (snap) => {
+      cb(
+        snap.exists()
+          ? normalizeEmailSettings(snap.data() as Partial<EmailNotificationSettings>)
+          : { ...DEFAULT_EMAIL_SETTINGS }
+      );
+    },
+    () => {
+      cb({ ...DEFAULT_EMAIL_SETTINGS });
+    }
+  );
+}
+
+export async function saveEmailSettings(
+  input: Pick<EmailNotificationSettings, 'mode' | 'testMode' | 'testModeOnlyMe'>,
+  adminEmail: string
+): Promise<EmailNotificationSettings> {
+  const nextSettings: EmailNotificationSettings = {
+    mode: input.mode === 'individual' ? 'individual' : 'digest',
+    testMode: Boolean(input.testMode),
+    testModeOnlyMe: Boolean(input.testModeOnlyMe),
+    updatedAt: Date.now(),
+    updatedBy: adminEmail,
+  };
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    store.emailSettings = nextSettings;
+    writeDemoStore(store);
+    return nextSettings;
+  }
+
+  await setDoc(doc(db, 'settings', 'emailNotifications'), nextSettings);
+  return nextSettings;
+}
+
+export interface AbsenceDigestResult {
+  sent: boolean;
+  mode?: string;
+  date?: string;
+  count?: number;
+  recipients?: string[];
+  testMode?: boolean;
+  reason?: string;
+  error?: string;
+}
+
+export async function sendAbsenceDigestEmail(dateKey: string): Promise<AbsenceDigestResult> {
+  if (!isFirebaseConfigured) {
+    return {
+      sent: false,
+      reason: 'demo_mode',
+      error: 'Connect Firebase and Vercel SMTP credentials to send live emails.',
+    };
+  }
+
+  const response = await fetch('/api/notify-absence', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      type: 'digest',
+      date: dateKey,
+    }),
+  });
+
+  const data = (await response.json().catch(() => null)) as AbsenceDigestResult | null;
+  if (!response.ok) {
+    return {
+      sent: false,
+      error: data?.error || `Failed to send mass email (${response.status}).`,
+    };
+  }
+  return data ?? { sent: false, reason: 'unknown' };
 }
 
 // ============================================================================
@@ -1270,12 +1382,13 @@ export async function submitAbsence(input: {
   reason: string;
   note: string;
   schedule?: MeetingSchedule;
+  allowAnyDate?: boolean;
 }): Promise<AbsenceRecord> {
   const schedule = input.schedule ?? DEFAULT_MEETING_SCHEDULE;
   const cleanName = input.memberName.trim();
   if (!cleanName) throw new Error('Please select or enter a member name.');
   if (!input.date) throw new Error('Please choose a meeting date.');
-  if (!isMeetingDay(input.date, schedule)) {
+  if (!input.allowAnyDate && !isMeetingDay(input.date, schedule)) {
     const daysLong = formatMeetingDays(schedule.meetingDays, true);
     throw new Error(`Meetings are only held on ${daysLong}. Please choose a scheduled meeting day.`);
   }
