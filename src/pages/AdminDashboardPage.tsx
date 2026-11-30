@@ -5,6 +5,7 @@ import {
   CheckInFullscreenDialog,
   type CheckInFullscreenHandle,
 } from '../components/CheckInFullscreenDialog';
+import { EditAttendanceTimeDialog } from '../components/EditAttendanceTimeDialog';
 import { EmailSettingsDialog } from '../components/EmailSettingsDialog';
 import { ImportPastAttendanceDialog } from '../components/ImportPastAttendanceDialog';
 import { RosterDialog } from '../components/RosterDialog';
@@ -115,6 +116,7 @@ export function AdminDashboardPage() {
   } | null>(null);
   const [lockedDeviceMember, setLockedDeviceMember] = useState<LockedDeviceMember | null>(null);
   const [deviceLockBanner, setDeviceLockBanner] = useState<string | null>(null);
+  const [editingRecord, setEditingRecord] = useState<AttendanceRecord | null>(null);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [countdown, setCountdown] = useState(() => getTimeUntilMidnight());
@@ -978,6 +980,19 @@ export function AdminDashboardPage() {
                             {row.methodText}
                           </span>
                           <div className="flex items-center gap-gutter-xs shrink-0">
+                            {row.rawRecord && (
+                              <button
+                                type="button"
+                                aria-label={`Edit times for ${row.memberName}`}
+                                onClick={() => setEditingRecord(row.rawRecord)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-outline hover:border-outline-strong text-on-surface font-label text-label-sm transition-colors duration-state-change"
+                              >
+                                <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                                  edit
+                                </span>
+                                <span>Edit</span>
+                              </button>
+                            )}
                             {row.status === 'in' && row.rawRecord && (
                               <button
                                 type="button"
@@ -1200,6 +1215,14 @@ export function AdminDashboardPage() {
         absences={absences}
         adminEmail={admin.email}
         onSent={(message) => setSheetsBanner({ type: 'success', message })}
+      />
+
+      <EditAttendanceTimeDialog
+        open={Boolean(editingRecord)}
+        onClose={() => setEditingRecord(null)}
+        record={editingRecord}
+        schedule={schedule}
+        onSaved={(message) => setSheetsBanner({ type: 'success', message })}
       />
     </div>
   );

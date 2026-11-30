@@ -46,6 +46,7 @@ import type {
   AbsenceRecord,
   AdminUser,
   AttendanceRecord,
+  AttendanceStatus,
   DailyCode,
   EmailNotificationSettings,
   MeetingSchedule,
@@ -1170,6 +1171,64 @@ export async function adminCheckOutMember(
     { merge: true }
   );
   triggerSheetsSyncInBackground();
+}
+
+export async function adminUpdateAttendanceTimes(input: {
+  record: AttendanceRecord;
+  enteredAt: number;
+  leftAt: number | null;
+}): Promise<AttendanceRecord> {
+  if (!Number.isFinite(input.enteredAt) || input.enteredAt <= 0) {
+    throw new Error('Please enter a valid Time In.');
+  }
+  if (input.leftAt !== null && (!Number.isFinite(input.leftAt) || input.leftAt < input.enteredAt)) {
+    throw new Error('Time Out cannot be earlier than Time In.');
+  }
+
+  const now = Date.now();
+  const status: AttendanceStatus = input.leftAt !== null ? 'left' : 'in';
+  const durationMinutes =
+    input.leftAt !== null
+      ? Math.max(0, Math.floor((input.leftAt - input.enteredAt) / 60000))
+      : null;
+
+  const updatedRecord: AttendanceRecord = {
+    ...input.record,
+    status,
+    enteredAt: input.enteredAt,
+    leftAt: input.leftAt,
+    durationMinutes,
+    forceSignedOut: false,
+    method: input.record.method ?? 'Admin',
+    updatedAt: now,
+  };
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    store.attendance[input.record.id] = updatedRecord;
+    writeDemoStore(store);
+    return updatedRecord;
+  }
+
+  await setDoc(
+    doc(db, 'attendance', input.record.id),
+    {
+      date: updatedRecord.date,
+      memberKey: updatedRecord.memberKey,
+      memberName: updatedRecord.memberName,
+      subteam: updatedRecord.subteam,
+      status: updatedRecord.status,
+      enteredAt: updatedRecord.enteredAt,
+      leftAt: updatedRecord.leftAt,
+      durationMinutes: updatedRecord.durationMinutes,
+      method: updatedRecord.method,
+      forceSignedOut: false,
+      updatedAt: now,
+    },
+    { merge: true }
+  );
+  triggerSheetsSyncInBackground();
+  return updatedRecord;
 }
 
 export async function deleteAttendanceRecord(recordId: string): Promise<void> {

@@ -232,6 +232,46 @@ export function formatTime(ms: number | null): string {
   });
 }
 
+export function formatMsToTimeInput(ms: number | null): string {
+  if (!ms) return '';
+  const d = new Date(ms);
+  const hours = String(d.getHours()).padStart(2, '0');
+  const minutes = String(d.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+export function dateKeyAndTimeToMs(dateKey: string, hhmm: string): number | null {
+  const dateMatch = dateKey.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const timeMatch = hhmm.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!dateMatch || !timeMatch) return null;
+
+  const y = Number(dateMatch[1]);
+  const m = Number(dateMatch[2]);
+  const d = Number(dateMatch[3]);
+  const hours = Number(timeMatch[1]);
+  const minutes = Number(timeMatch[2]);
+
+  if (
+    !Number.isInteger(y) ||
+    !Number.isInteger(m) ||
+    !Number.isInteger(d) ||
+    !Number.isInteger(hours) ||
+    !Number.isInteger(minutes) ||
+    m < 1 ||
+    m > 12 ||
+    d < 1 ||
+    d > 31 ||
+    hours < 0 ||
+    hours > 23 ||
+    minutes < 0 ||
+    minutes > 59
+  ) {
+    return null;
+  }
+
+  return new Date(y, m - 1, d, hours, minutes, 0, 0).getTime();
+}
+
 export function formatDuration(
   enteredAt: number | null,
   leftAt: number | null,
