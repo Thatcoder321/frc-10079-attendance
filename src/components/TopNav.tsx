@@ -3,7 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { isFirebaseConfigured } from '../lib/firebase';
 
 export function TopNav() {
-  const { admin } = useAuth();
+  const { admin, unlockSession } = useAuth();
 
   return (
     <>
@@ -61,14 +61,14 @@ export function TopNav() {
           {/* Right: Crisp Black-Outlined Admin Pill */}
           <div className="flex items-center shrink-0">
             <Link
-              to={admin ? '/admin' : '/admin/signin'}
+              to={admin || unlockSession ? '/admin' : '/admin/signin'}
               className="inline-flex items-center justify-center gap-gutter-xs px-3 sm:px-gutter-md py-1.5 sm:py-2 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change"
             >
               <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                admin_panel_settings
+                {unlockSession && !admin ? 'lock_open' : 'admin_panel_settings'}
               </span>
               <span className="font-label text-label-sm sm:text-label-md whitespace-nowrap">
-                {admin ? 'Admin Console' : 'Admin Sign In'}
+                {admin ? 'Admin Console' : unlockSession ? 'Unlock Console' : 'Admin Sign In'}
               </span>
             </Link>
           </div>

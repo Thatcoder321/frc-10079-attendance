@@ -48,6 +48,7 @@ import {
   subscribeLockedDeviceMember,
   type LockedDeviceMember,
 } from '../lib/memberStorage';
+import { clearUnlockSession } from '../lib/unlockSession';
 import type {
   AbsenceRecord,
   AttendanceRecord,
@@ -83,8 +84,15 @@ function formatFallbackMinutes(minutes: number | null): string {
   return hours === 0 ? `${mins}m` : `${hours}h ${String(mins).padStart(2, '0')}m`;
 }
 
+function formatCountdownMMSS(ms: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
 export function AdminDashboardPage() {
-  const { admin, loading } = useAuth();
+  const { admin, unlockSession, loading } = useAuth();
   const { schedule } = useSchedule();
   const navigate = useNavigate();
   const todayKey = useCurrentDateKey();
@@ -120,12 +128,35 @@ export function AdminDashboardPage() {
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [countdown, setCountdown] = useState(() => getTimeUntilMidnight());
+  const [unlockRemainingMs, setUnlockRemainingMs] = useState(() =>
+    unlockSession ? Math.max(0, unlockSession.expiresAt - Date.now()) : 0
+  );
 
   useEffect(() => {
-    if (!loading && !admin) {
+    if (!loading && !admin && !unlockSession) {
       navigate('/admin/signin', { replace: true });
     }
-  }, [admin, loading, navigate]);
+  }, [admin, unlockSession, loading, navigate]);
+
+  useEffect(() => {
+    if (admin || !unlockSession) {
+      setUnlockRemainingMs(0);
+      return;
+    }
+
+    const updateRemaining = () => {
+      const remaining = Math.max(0, unlockSession.expiresAt - Date.now());
+      setUnlockRemainingMs(remaining);
+      if (remaining <= 0) {
+        clearUnlockSession();
+        navigate('/admin/signin', { replace: true });
+      }
+    };
+
+    updateRemaining();
+    const id = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(id);
+  }, [admin, unlockSession, navigate]);
 
   // Keep selectedDate synced if midnight passes while viewing Today
   useEffect(() => {
@@ -397,6 +428,11 @@ export function AdminDashboardPage() {
   };
 
   const handleSignOut = async () => {
+    if (!admin && unlockSession) {
+      clearUnlockSession();
+      navigate('/admin/signin', { replace: true });
+      return;
+    }
     await signOutAdmin();
     navigate('/admin/signin', { replace: true });
   };
@@ -415,10 +451,171 @@ export function AdminDashboardPage() {
     setDeviceLockBanner(`Device name lock cleared (was ${previousName}).`);
   };
 
-  if (loading || !admin) {
+  if (loading || (!admin && !unlockSession)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-surface-canvas">
         <p className="font-body text-body-md text-on-surface-variant">Verifying admin access...</p>
+      </div>
+    );
+  }
+
+  if (!admin) {
+    if (!unlockSession) return null;
+    const countdownLabel = formatCountdownMMSS(unlockRemainingMs);
+
+    return (
+      <div className="min-h-screen flex flex-col bg-surface-canvas">
+        <header className="sticky top-0 z-30 bg-surface border-b border-outline">
+          <div className="max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg min-h-[56px] sm:h-nav-height flex items-center justify-between gap-2 sm:gap-gutter-md">
+            <Link
+              to="/"
+              className="flex items-center gap-gutter-sm min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+            >
+              <img
+                src="/logo.svg"
+                alt="FRC Team 10079 Logo"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded object-contain border border-outline bg-surface shrink-0"
+              />
+              <span className="font-title text-title-md text-on-surface truncate">
+                Device Unlock
+              </span>
+            </Link>
+
+            <div className="flex items-center gap-2 sm:gap-gutter-md shrink-0">
+              <span
+                role="status"
+                aria-label={`Session expires in ${countdownLabel}`}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary-container text-on-primary-container font-mono text-mono-sm tabular-nums"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  timer
+                </span>
+                <span>{countdownLabel}</span>
+              </span>
+
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="inline-flex items-center px-2.5 py-1.5 rounded-full border border-outline hover:border-outline-strong text-on-surface-variant hover:text-on-surface font-label text-label-md whitespace-nowrap transition-colors duration-state-change"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 w-full max-w-xl mx-auto px-gutter-md py-gutter-lg flex flex-col gap-gutter-md">
+          <div
+            role="status"
+            className="rounded-lg bg-primary-container/60 border border-primary/30 px-gutter-md py-3 flex items-start gap-gutter-sm text-on-primary-container"
+          >
+            <span className="material-symbols-outlined text-[20px] shrink-0 mt-0.5" aria-hidden="true">
+              timer
+            </span>
+            <p className="font-body text-body-sm">
+              Temporary unlock-only session ({unlockSession.username}) · auto signs out in{' '}
+              <strong className="font-mono">{countdownLabel}</strong>. This login can only reset the
+              device name lock on this browser.
+            </p>
+          </div>
+
+          {deviceLockBanner && (
+            <div
+              role="status"
+              className="rounded-lg bg-primary-container/60 border border-primary/30 px-gutter-md py-3 flex items-center justify-between gap-gutter-md text-on-primary-container"
+            >
+              <div className="flex items-center gap-gutter-xs min-w-0">
+                <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+                  check_circle
+                </span>
+                <p className="font-body text-body-sm">{deviceLockBanner}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeviceLockBanner(null)}
+                aria-label="Dismiss device lock notification"
+                className="w-7 h-7 rounded-full inline-flex items-center justify-center hover:bg-surface-hover shrink-0"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  close
+                </span>
+              </button>
+            </div>
+          )}
+
+          {lockedDeviceMember ? (
+            <section
+              aria-label="Device Name Lock"
+              className="bg-surface border border-outline rounded-lg p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-md"
+            >
+              <div className="flex items-start gap-gutter-sm">
+                <span
+                  className="material-symbols-outlined text-[22px] text-primary shrink-0 mt-0.5"
+                  aria-hidden="true"
+                >
+                  lock
+                </span>
+                <div className="flex flex-col gap-gutter-xs min-w-0">
+                  <h1 className="font-title text-title-lg text-on-surface">
+                    This Device Is Locked to {lockedDeviceMember.memberName}
+                  </h1>
+                  <p className="font-body text-body-sm text-on-surface-variant">
+                    This browser was linked via{' '}
+                    {lockedDeviceMember.lockedBy === 'absence' ? 'an absence report' : 'check-in'}.
+                    Resetting lets someone pick a new name on this browser.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleResetDeviceLock}
+                className="w-full sm:w-auto self-start inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-2.5 rounded-full bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md whitespace-nowrap transition-colors duration-state-change"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  lock_open
+                </span>
+                <span>Reset Device Lock</span>
+              </button>
+            </section>
+          ) : (
+            <section
+              aria-label="Device Name Lock Status"
+              className="bg-surface border border-outline rounded-lg p-gutter-md sm:p-gutter-lg flex items-start gap-gutter-sm"
+            >
+              <span
+                className="material-symbols-outlined text-[20px] text-on-surface-variant shrink-0 mt-0.5"
+                aria-hidden="true"
+              >
+                lock_open
+              </span>
+              <div className="flex flex-col gap-gutter-xs">
+                <h1 className="font-title text-title-md text-on-surface">
+                  Device Name Lock: Unlocked
+                </h1>
+                <p className="font-body text-body-sm text-on-surface-variant">
+                  No student name is currently locked to this browser.
+                </p>
+              </div>
+            </section>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-xs">
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change"
+            >
+              <span>Sign Out Now</span>
+            </button>
+            <Link
+              to="/"
+              className="inline-flex items-center gap-gutter-xs text-on-primary-container hover:underline underline-offset-4 font-label text-label-md px-gutter-xs py-1"
+            >
+              <span>← Back to Member Check-In</span>
+            </Link>
+          </div>
+        </main>
       </div>
     );
   }
