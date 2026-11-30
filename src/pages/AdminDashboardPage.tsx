@@ -42,6 +42,11 @@ import {
   getTimeUntilMidnight,
   useCurrentDateKey,
 } from '../lib/dateUtils';
+import {
+  clearLockedDeviceMember,
+  subscribeLockedDeviceMember,
+  type LockedDeviceMember,
+} from '../lib/memberStorage';
 import type {
   AbsenceRecord,
   AttendanceRecord,
@@ -108,6 +113,8 @@ export function AdminDashboardPage() {
     type: 'success' | 'info' | 'error';
     message: string;
   } | null>(null);
+  const [lockedDeviceMember, setLockedDeviceMember] = useState<LockedDeviceMember | null>(null);
+  const [deviceLockBanner, setDeviceLockBanner] = useState<string | null>(null);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [countdown, setCountdown] = useState(() => getTimeUntilMidnight());
@@ -160,6 +167,10 @@ export function AdminDashboardPage() {
       unsubEmail();
     };
   }, [admin, selectedDate]);
+
+  useEffect(() => {
+    return subscribeLockedDeviceMember(setLockedDeviceMember);
+  }, []);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -388,6 +399,20 @@ export function AdminDashboardPage() {
     navigate('/admin/signin', { replace: true });
   };
 
+  const handleResetDeviceLock = () => {
+    if (!lockedDeviceMember) return;
+    if (
+      !window.confirm(
+        `Reset the device name lock for ${lockedDeviceMember.memberName}? This lets someone pick a new name on this browser.`
+      )
+    ) {
+      return;
+    }
+    const previousName = lockedDeviceMember.memberName;
+    clearLockedDeviceMember();
+    setDeviceLockBanner(`Device name lock cleared (was ${previousName}).`);
+  };
+
   if (loading || !admin) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-surface-canvas">
@@ -400,30 +425,32 @@ export function AdminDashboardPage() {
     <div className="min-h-screen flex flex-col bg-surface-canvas">
       {/* Top Navigation Bar (64px, pure white, 1px bottom border) */}
       <header className="sticky top-0 z-30 bg-surface border-b border-outline">
-        <div className="max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg h-nav-height flex items-center justify-between gap-gutter-sm sm:gap-gutter-md">
+        <div className="max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg min-h-[56px] sm:h-nav-height flex items-center justify-between gap-2 sm:gap-gutter-md">
           {/* Left: Team 10079 Logo + Admin Console */}
-          <div className="flex items-center gap-gutter-sm shrink-0">
+          <div className="flex items-center gap-gutter-sm min-w-0">
             <Link
               to="/"
-              className="flex items-center gap-gutter-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+              className="flex items-center gap-gutter-sm min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
             >
               <img
                 src="/logo.svg"
                 alt="FRC Team 10079 Logo"
-                className="w-9 h-9 rounded object-contain border border-outline bg-surface shrink-0"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded object-contain border border-outline bg-surface shrink-0"
               />
-              <span className="font-title text-title-md text-on-surface">Admin Console</span>
+              <span className="font-title text-title-md text-on-surface truncate">
+                Admin Console
+              </span>
             </Link>
             <Link
               to="/"
-              className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-canvas border border-outline text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change"
+              className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-canvas border border-outline text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change shrink-0"
             >
               <span>Member View</span>
             </Link>
           </div>
 
           {/* Right: Date Picker, Display Fullscreen, Admin Chip + Sign Out */}
-          <div className="flex items-center gap-gutter-sm sm:gap-gutter-md">
+          <div className="flex items-center gap-2 sm:gap-gutter-md shrink-0">
             <label className="hidden md:flex items-center gap-gutter-xs px-3 py-1.5 rounded-full bg-surface border border-outline text-on-surface cursor-pointer hover:border-outline-strong">
               <span className="material-symbols-outlined text-[18px] text-on-surface-variant" aria-hidden="true">
                 calendar_today
@@ -443,15 +470,19 @@ export function AdminDashboardPage() {
             <button
               type="button"
               onClick={() => fullscreenDialogRef.current?.openFullscreen()}
-              className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change"
+              aria-label="Display Fullscreen"
+              title="Display Fullscreen"
+              className="inline-flex items-center justify-center gap-gutter-xs px-2.5 sm:px-gutter-md py-2 rounded-full bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change"
             >
               <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                 fullscreen
               </span>
-              <span className="font-label text-label-md whitespace-nowrap">Display Fullscreen</span>
+              <span className="hidden sm:inline font-label text-label-md whitespace-nowrap">
+                Display Fullscreen
+              </span>
             </button>
 
-            <div className="flex items-center gap-gutter-sm pl-gutter-sm border-l border-outline">
+            <div className="flex items-center gap-gutter-sm pl-2 sm:pl-gutter-sm border-l border-outline">
               <div className="hidden sm:flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-surface-canvas border border-outline">
                 <span className="material-symbols-outlined text-[16px] text-on-surface-variant" aria-hidden="true">
                   person
@@ -463,7 +494,7 @@ export function AdminDashboardPage() {
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="inline-flex items-center px-gutter-xs py-1 text-on-surface-variant hover:text-on-surface font-label text-label-md whitespace-nowrap transition-colors duration-state-change"
+                className="inline-flex items-center px-2 py-1.5 text-on-surface-variant hover:text-on-surface font-label text-label-md whitespace-nowrap transition-colors duration-state-change"
               >
                 Sign Out
               </button>
@@ -474,6 +505,65 @@ export function AdminDashboardPage() {
 
       {/* Main Dashboard Workspace */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-gutter-md sm:px-gutter-lg py-gutter-lg flex flex-col gap-gutter-lg">
+        {deviceLockBanner && (
+          <div
+            role="status"
+            className="rounded-lg bg-primary-container/60 border border-primary/30 px-gutter-md py-3 flex items-center justify-between gap-gutter-md text-on-primary-container"
+          >
+            <div className="flex items-center gap-gutter-xs min-w-0">
+              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+                check_circle
+              </span>
+              <p className="font-body text-body-sm">{deviceLockBanner}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDeviceLockBanner(null)}
+              aria-label="Dismiss device lock notification"
+              className="w-7 h-7 rounded-full inline-flex items-center justify-center hover:bg-surface-hover shrink-0"
+            >
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                close
+              </span>
+            </button>
+          </div>
+        )}
+
+        {lockedDeviceMember && (
+          <section
+            aria-label="Device Name Lock"
+            className="bg-surface border border-outline rounded-lg p-gutter-md sm:p-gutter-lg flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter-md"
+          >
+            <div className="flex items-start gap-gutter-sm min-w-0">
+              <span
+                className="material-symbols-outlined text-[22px] text-primary shrink-0 mt-0.5"
+                aria-hidden="true"
+              >
+                lock
+              </span>
+              <div className="flex flex-col gap-gutter-xs min-w-0">
+                <h2 className="font-title text-title-md text-on-surface">
+                  This Device Is Locked to {lockedDeviceMember.memberName}
+                </h2>
+                <p className="font-body text-body-sm text-on-surface-variant">
+                  This browser was linked via{' '}
+                  {lockedDeviceMember.lockedBy === 'absence' ? 'an absence report' : 'check-in'}.
+                  Resetting lets someone pick a new name on this browser.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleResetDeviceLock}
+              className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover font-label text-label-md whitespace-nowrap transition-colors duration-state-change shrink-0"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                lock_open
+              </span>
+              <span>Reset Device Lock</span>
+            </button>
+          </section>
+        )}
         {/* Top 2-Column Layout */}
         <section
           aria-label="Daily Check-In Code and Attendance Summary"
@@ -1063,6 +1153,20 @@ export function AdminDashboardPage() {
             </table>
           </div>
         </section>
+
+        {!lockedDeviceMember && (
+          <section
+            aria-label="Device Name Lock Status"
+            className="bg-surface border border-outline rounded-lg px-gutter-md sm:px-gutter-lg py-gutter-md flex items-center gap-gutter-sm"
+          >
+            <span className="material-symbols-outlined text-[18px] text-on-surface-variant shrink-0" aria-hidden="true">
+              lock_open
+            </span>
+            <p className="font-body text-body-sm text-on-surface-variant">
+              <strong className="font-medium text-on-surface">Device Name Lock: Unlocked</strong> — no student name is currently locked to this browser.
+            </p>
+          </section>
+        )}
       </main>
 
       <CheckInFullscreenDialog

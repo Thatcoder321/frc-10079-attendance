@@ -65,7 +65,21 @@ service cloud.firestore {
 
     // Absence notices
     match /absences/{absenceId} {
-      allow read, create, delete: if true;
+      allow read, delete: if true;
+      allow create: if isAdmin() || (
+        request.resource.data.keys().hasAll(['date', 'memberKey', 'memberName', 'reason', 'note', 'createdAt']) &&
+        request.resource.data.date is string &&
+        request.resource.data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        request.resource.data.memberKey is string &&
+        request.resource.data.memberKey.size() > 0 &&
+        exists(/databases/$(database)/documents/members/$(request.resource.data.memberKey)) &&
+        request.resource.data.memberName is string &&
+        request.resource.data.memberName.size() > 0 &&
+        request.resource.data.reason is string &&
+        request.resource.data.reason.size() > 0 &&
+        request.resource.data.note is string &&
+        request.resource.data.createdAt is int
+      );
       allow update: if isAdmin();
     }
 

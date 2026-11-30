@@ -759,9 +759,22 @@ export async function sendAbsenceDigestEmail(dateKey: string): Promise<AbsenceDi
     };
   }
 
+  const currentUser = auth?.currentUser;
+  if (!currentUser) {
+    return {
+      sent: false,
+      reason: 'unauthenticated',
+      error: 'You must be signed in as an admin to send mass absence emails.',
+    };
+  }
+
+  const idToken = await currentUser.getIdToken();
   const response = await fetch('/api/notify-absence', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
     body: JSON.stringify({
       type: 'digest',
       date: dateKey,
@@ -1410,6 +1423,7 @@ export function subscribeAbsencesForMember(
 
 export async function submitAbsence(input: {
   date: string;
+  memberKey?: string;
   memberName: string;
   subteam: string;
   reason: string;
@@ -1426,7 +1440,7 @@ export async function submitAbsence(input: {
     throw new Error(`Meetings are only held on ${daysLong}. Please choose a scheduled meeting day.`);
   }
 
-  const memberKey = slugifyMemberKey(cleanName);
+  const memberKey = input.memberKey?.trim() || slugifyMemberKey(cleanName);
   const now = Date.now();
   const id = `${input.date}_${memberKey}_${now}`;
 

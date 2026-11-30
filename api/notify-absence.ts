@@ -1,7 +1,9 @@
+import { timingSafeEqual } from 'node:crypto';
 import nodemailer from 'nodemailer';
 
 interface AbsenceEmailPayload {
   type?: 'individual' | 'digest';
+  absenceId?: string;
   date?: string;
   memberName?: string;
   subteam?: string;
@@ -11,6 +13,7 @@ interface AbsenceEmailPayload {
 
 interface VercelRequestLike {
   method?: string;
+  headers?: Record<string, string | string[] | undefined>;
   body?: unknown;
   query?: Record<string, string | string[] | undefined>;
   url?: string;
@@ -52,6 +55,145 @@ interface AbsenceDoc {
 const DEFAULT_RECIPIENTS = ['kfinney@nsd.org', 'cdevidal@nsd.org', 'nethul2011@gmail.com'];
 const TEST_ONLY_RECIPIENT = 'nethul2011@gmail.com';
 const DEFAULT_MEETING_DAYS = [1, 4]; // Monday, Thursday
+
+const ABSENCE_ID_PATTERN = /^[A-Za-z0-9_-]{6,160}$/;
+const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const ABSENCE_FRESHNESS_PAST_MS = 5 * 60 * 1000;
+const ABSENCE_FRESHNESS_FUTURE_MS = 60 * 1000;
+const NOTIFIED_ABSENCE_TTL_MS = 15 * 60 * 1000;
+const MEMBER_DATE_TTL_MS = 10 * 60 * 1000;
+const INDIVIDUAL_RATE_WINDOW_MS = 5 * 60 * 1000;
+const INDIVIDUAL_RATE_MAX = 12;
+
+const NOTIFIED_ABSENCE_IDS = new Map<string, number>();
+const RECENT_MEMBER_DATE_NOTIFIES = new Map<string, number>();
+const RECENT_INDIVIDUAL_TIMESTAMPS: number[] = [];
+
+function pruneIndividualGuards(now: number): void {
+  for (const [key, expiresAt] of NOTIFIED_ABSENCE_IDS.entries()) {
+    if (expiresAt <= now) NOTIFIED_ABSENCE_IDS.delete(key);
+  }
+  for (const [key, expiresAt] of RECENT_MEMBER_DATE_NOTIFIES.entries()) {
+    if (expiresAt <= now) RECENT_MEMBER_DATE_NOTIFIES.delete(key);
+  }
+  while (
+    RECENT_INDIVIDUAL_TIMESTAMPS.length > 0 &&
+    now - RECENT_INDIVIDUAL_TIMESTAMPS[0] > INDIVIDUAL_RATE_WINDOW_MS
+  ) {
+    RECENT_INDIVIDUAL_TIMESTAMPS.shift();
+  }
+}
+
+function getHeader(req: VercelRequestLike, name: string): string {
+  const headers = req.headers;
+  if (!headers) return '';
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target) {
+      if (Array.isArray(v)) return (v[0] ?? '').trim();
+      return typeof v === 'string' ? v.trim() : '';
+    }
+  }
+  return '';
+}
+
+function extractBearerToken(req: VercelRequestLike): string {
+  const authHeader = getHeader(req, 'authorization');
+  if (!authHeader) return '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : '';
+}
+
+function verifyCronAuth(
+  req: VercelRequestLike
+): { ok: true } | { ok: false; status: number; error: string } {
+  const secret = process.env.CRON_SECRET?.trim() ?? '';
+  if (!secret) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'CRON_SECRET is not configured on the server.',
+    };
+  }
+  const token = extractBearerToken(req);
+  if (!token) {
+    return { ok: false, status: 401, error: 'Unauthorized cron request.' };
+  }
+  const expectedBuf = Buffer.from(secret, 'utf8');
+  const providedBuf = Buffer.from(token, 'utf8');
+  if (
+    expectedBuf.length !== providedBuf.length ||
+    !timingSafeEqual(expectedBuf, providedBuf)
+  ) {
+    return { ok: false, status: 401, error: 'Unauthorized cron request.' };
+  }
+  return { ok: true };
+}
+
+async function verifyAdminAuth(
+  req: VercelRequestLike,
+  projectId: string
+): Promise<{ ok: true; email: string } | { ok: false; status: number; error: string }> {
+  const token = extractBearerToken(req);
+  if (!token) {
+    return { ok: false, status: 401, error: 'Admin authentication required.' };
+  }
+
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    return { ok: false, status: 401, error: 'Invalid authentication token.' };
+  }
+
+  let claims: { aud?: unknown; iss?: unknown; exp?: unknown; email?: unknown };
+  try {
+    const decoded = Buffer.from(parts[1], 'base64url').toString('utf8');
+    claims = JSON.parse(decoded) as {
+      aud?: unknown;
+      iss?: unknown;
+      exp?: unknown;
+      email?: unknown;
+    };
+  } catch {
+    return { ok: false, status: 401, error: 'Invalid authentication token.' };
+  }
+
+  if (
+    claims.aud !== projectId ||
+    claims.iss !== `https://securetoken.google.com/${projectId}` ||
+    typeof claims.exp !== 'number' ||
+    claims.exp * 1000 <= Date.now() ||
+    typeof claims.email !== 'string'
+  ) {
+    return { ok: false, status: 401, error: 'Invalid or expired admin token.' };
+  }
+
+  const emailLower = claims.email.trim().toLowerCase();
+  if (!emailLower.includes('@') || emailLower.includes('/') || emailLower.includes('..')) {
+    return { ok: false, status: 401, error: 'Invalid admin token email.' };
+  }
+
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/admins/${encodeURIComponent(emailLower)}`;
+  try {
+    const response = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (response.status === 404) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Access denied: account is not a registered admin.',
+      };
+    }
+    if (!response.ok) {
+      return { ok: false, status: 401, error: 'Admin authentication required.' };
+    }
+    return { ok: true, email: emailLower };
+  } catch {
+    return { ok: false, status: 503, error: 'Unable to verify admin authentication.' };
+  }
+}
 
 function escapeHtml(value: string): string {
   return value
@@ -396,6 +538,12 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     }
 
     // Daily scheduled cron digest before meeting
+    const cronAuth = verifyCronAuth(req);
+    if (!cronAuth.ok) {
+      res.status(cronAuth.status).json({ sent: false, error: cronAuth.error });
+      return;
+    }
+
     if (settings.mode !== 'digest') {
       res.status(200).json({ sent: false, skipped: true, reason: 'mode_is_individual' });
       return;
@@ -461,6 +609,12 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
   // Branch 1: Mass Absence Digest trigger (Admin "Send Mass Email Now")
   if (payload.type === 'digest') {
+    const adminAuth = await verifyAdminAuth(req, projectId);
+    if (!adminAuth.ok) {
+      res.status(adminAuth.status).json({ sent: false, error: adminAuth.error });
+      return;
+    }
+
     try {
       const schedule = await fetchMeetingSchedule(projectId);
       const { dateKey: todayKey } = getTodayInTimeZone(timeZone);
@@ -536,13 +690,119 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     return;
   }
 
-  const memberName = payload.memberName?.trim() ?? '';
-  const date = payload.date?.trim() ?? '';
-  const reason = payload.reason?.trim() ?? '';
-  const note = payload.note?.trim() ?? '';
+  const absenceId = payload.absenceId?.trim() ?? '';
+  if (!absenceId || !ABSENCE_ID_PATTERN.test(absenceId)) {
+    res.status(400).json({ sent: false, error: 'Missing or invalid absenceId.' });
+    return;
+  }
 
-  if (!memberName || !date || !reason) {
-    res.status(400).json({ sent: false, error: 'Missing required absence details.' });
+  const now = Date.now();
+  pruneIndividualGuards(now);
+
+  if (NOTIFIED_ABSENCE_IDS.has(absenceId)) {
+    res.status(200).json({ sent: false, duplicate: true });
+    return;
+  }
+
+  if (RECENT_INDIVIDUAL_TIMESTAMPS.length >= INDIVIDUAL_RATE_MAX) {
+    res.status(429).json({
+      sent: false,
+      error: 'Too many absence emails sent recently. Please try again shortly.',
+    });
+    return;
+  }
+
+  let absenceDoc: FirestoreDocument | null = null;
+  try {
+    absenceDoc = await fetchFirestoreDoc(projectId, `absences/${encodeURIComponent(absenceId)}`);
+  } catch (err: unknown) {
+    console.error('[notify-absence] failed reading absence record:', err);
+    res.status(500).json({
+      sent: false,
+      error: 'Unable to verify absence record.',
+    });
+    return;
+  }
+
+  if (!absenceDoc) {
+    res.status(404).json({ sent: false, error: 'Absence record not found.' });
+    return;
+  }
+
+  const f = absenceDoc.fields ?? {};
+  const memberKey = f.memberKey?.stringValue?.trim() ?? '';
+  const storedMemberName = f.memberName?.stringValue?.trim() ?? '';
+  const date = f.date?.stringValue?.trim() ?? '';
+  const reason = f.reason?.stringValue?.trim() ?? '';
+  const note = f.note?.stringValue?.trim() ?? '';
+  const createdAt =
+    Number(f.createdAt?.integerValue ?? f.createdAt?.doubleValue ?? '0') || 0;
+
+  if (
+    !memberKey ||
+    memberKey.includes('/') ||
+    memberKey.includes('..') ||
+    !DATE_KEY_PATTERN.test(date) ||
+    !reason
+  ) {
+    res.status(400).json({ sent: false, error: 'Stored absence record is missing required fields.' });
+    return;
+  }
+
+  if (
+    createdAt <= 0 ||
+    now - createdAt > ABSENCE_FRESHNESS_PAST_MS ||
+    createdAt - now > ABSENCE_FRESHNESS_FUTURE_MS
+  ) {
+    res.status(400).json({
+      sent: false,
+      error: 'Absence notice is not recent enough to trigger an email.',
+    });
+    return;
+  }
+
+  let memberDoc: FirestoreDocument | null = null;
+  try {
+    memberDoc = await fetchFirestoreDoc(projectId, `members/${encodeURIComponent(memberKey)}`);
+  } catch (err: unknown) {
+    console.error('[notify-absence] failed reading roster member:', err);
+    res.status(500).json({ sent: false, error: 'Unable to verify roster membership.' });
+    return;
+  }
+
+  if (!memberDoc) {
+    res.status(403).json({ sent: false, error: 'Member is not on the team roster.' });
+    return;
+  }
+
+  const memberName = memberDoc.fields?.name?.stringValue?.trim() || storedMemberName;
+  if (!memberName) {
+    res.status(400).json({ sent: false, error: 'Member name is missing on the roster.' });
+    return;
+  }
+
+  const { dateKey: todayKey } = getTodayInTimeZone(timeZone);
+  if (date < todayKey) {
+    res.status(400).json({
+      sent: false,
+      error: 'Cannot send an absence email for a past date.',
+    });
+    return;
+  }
+
+  const schedule = await fetchMeetingSchedule(projectId);
+  const weekday = getWeekdayForDateKey(date);
+  if (!settings.testMode && !schedule.openAllDayOverride && !schedule.meetingDays.includes(weekday)) {
+    res.status(400).json({
+      sent: false,
+      error: 'That date is not a scheduled meeting day.',
+    });
+    return;
+  }
+
+  const memberDateKey = `${memberKey}_${date}`;
+  if (RECENT_MEMBER_DATE_NOTIFIES.has(memberDateKey)) {
+    res.status(200).json({ sent: false, duplicate: true });
     return;
   }
 
@@ -598,6 +858,11 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       res.status(200).json({ sent: false, reason: 'email_not_configured' });
       return;
     }
+
+    const sentAt = Date.now();
+    NOTIFIED_ABSENCE_IDS.set(absenceId, sentAt + NOTIFIED_ABSENCE_TTL_MS);
+    RECENT_MEMBER_DATE_NOTIFIES.set(memberDateKey, sentAt + MEMBER_DATE_TTL_MS);
+    RECENT_INDIVIDUAL_TIMESTAMPS.push(sentAt);
 
     console.log('[notify-absence] sent individual email', {
       date,

@@ -35,6 +35,10 @@ export function EmailSettingsDialog({
   onSent,
 }: EmailSettingsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const latestSettingsRef = useRef(settings);
+  const latestScheduleRef = useRef(schedule);
+  latestSettingsRef.current = settings;
+  latestScheduleRef.current = schedule;
 
   const [mode, setMode] = useState<AbsenceEmailMode>(settings.mode);
   const [testMode, setTestMode] = useState<boolean>(settings.testMode);
@@ -55,22 +59,24 @@ export function EmailSettingsDialog({
     if (!dialog) return;
 
     if (open) {
-      setMode(settings.mode);
-      setTestMode(settings.testMode);
-      setTestModeOnlyMe(settings.testModeOnlyMe);
-      setTargetDate(
-        settings.testMode
-          ? getLocalDateKey()
-          : getUpcomingMeetingDateKey(new Date(), schedule)
-      );
-      setStatusMsg(null);
       if (!dialog.open) {
+        const currentSettings = latestSettingsRef.current;
+        const currentSchedule = latestScheduleRef.current;
+        setMode(currentSettings.mode);
+        setTestMode(currentSettings.testMode);
+        setTestModeOnlyMe(currentSettings.testModeOnlyMe);
+        setTargetDate(
+          currentSettings.testMode
+            ? getLocalDateKey()
+            : getUpcomingMeetingDateKey(new Date(), currentSchedule)
+        );
+        setStatusMsg(null);
         dialog.showModal();
       }
     } else if (dialog.open) {
       dialog.close();
     }
-  }, [open, schedule, settings]);
+  }, [open]);
 
   useEffect(() => {
     const dialog = dialogRef.current;

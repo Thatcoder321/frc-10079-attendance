@@ -30,7 +30,12 @@ import {
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import { isFirebaseConfigured } from '../lib/firebase';
-import { loadSavedMember, saveSelectedMember } from '../lib/memberStorage';
+import {
+  lockDeviceMember,
+  saveSelectedMember,
+  subscribeLockedDeviceMember,
+  type LockedDeviceMember,
+} from '../lib/memberStorage';
 import type { AbsenceRecord, AttendanceRecord, AttendanceStatus, TeamMember } from '../types/attendance';
 
 export function CheckInPage() {
@@ -40,9 +45,8 @@ export function CheckInPage() {
   const [rawRecords, setRawRecords] = useState<AttendanceRecord[]>([]);
   const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
 
-  const [selectedMemberId, setSelectedMemberId] = useState<string>(
-    () => loadSavedMember()?.selectedMemberId ?? ''
-  );
+  const [lockedMember, setLockedMember] = useState<LockedDeviceMember | null>(null);
+  const [selectedMemberId, setSelectedMemberId] = useState<string>('');
   const [rosterPickerOpen, setRosterPickerOpen] = useState(false);
 
   const [verifyMode, setVerifyMode] = useState<'qr' | 'pin'>('qr');
@@ -76,27 +80,42 @@ export function CheckInPage() {
   }, []);
 
   useEffect(() => {
+    return subscribeLockedDeviceMember((locked) => {
+      setLockedMember(locked);
+      if (locked) {
+        setRosterPickerOpen(false);
+        setSelectedMemberId(locked.memberId);
+      } else {
+        setSelectedMemberId('');
+      }
+    });
+  }, []);
+
+  useEffect(() => {
     const unsubMembers = subscribeMembers((list) => {
       setMembers(list);
       setSelectedMemberId((prev) => {
         if (prev && list.some((m) => m.id === prev)) return prev;
-        return list[0]?.id || '';
+        return '';
       });
     });
     return unsubMembers;
   }, []);
 
+  const effectiveMemberId = lockedMember ? lockedMember.memberId : selectedMemberId;
+
   useEffect(() => {
-    saveSelectedMember({ isManualMode: false, selectedMemberId, manualName: '' });
-  }, [selectedMemberId]);
+    if (!effectiveMemberId) return;
+    saveSelectedMember({ isManualMode: false, selectedMemberId: effectiveMemberId, manualName: '' });
+  }, [effectiveMemberId]);
 
   useEffect(() => {
     return subscribeAttendanceForDate(todayKey, setRawRecords);
   }, [todayKey]);
 
   useEffect(() => {
-    return subscribeAbsencesForMember(selectedMemberId, setAbsences);
-  }, [selectedMemberId]);
+    return subscribeAbsencesForMember(effectiveMemberId, setAbsences);
+  }, [effectiveMemberId]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -128,23 +147,26 @@ export function CheckInPage() {
     [nowMs, schedule]
   );
 
+  const selectedRosterMember = useMemo(
+    () => members.find((m) => m.id === effectiveMemberId) ?? null,
+    [members, effectiveMemberId]
+  );
+
+  const lockedMemberMissingFromRoster = Boolean(
+    lockedMember && members.length > 0 && !selectedRosterMember
+  );
+
   const activeMember = useMemo(() => {
-    const found = members.find((m) => m.id === selectedMemberId);
-    if (!found) {
+    if (!selectedRosterMember) {
       return { name: 'Select your name', key: '', subteam: 'Member', hasName: false };
     }
     return {
-      name: found.name,
-      key: found.id,
-      subteam: found.subteam,
+      name: selectedRosterMember.name,
+      key: selectedRosterMember.id,
+      subteam: selectedRosterMember.subteam,
       hasName: true,
     };
-  }, [members, selectedMemberId]);
-
-  const selectedRosterMember = useMemo(
-    () => members.find((m) => m.id === selectedMemberId) ?? null,
-    [members, selectedMemberId]
-  );
+  }, [selectedRosterMember]);
 
   const memberRecord = useMemo(() => {
     if (!activeMember.key) return null;
@@ -189,6 +211,14 @@ export function CheckInPage() {
       return;
     }
 
+    if (lockedMember && activeMember.key !== lockedMember.memberId) {
+      setFeedback({
+        type: 'error',
+        message: `This device is locked to ${lockedMember.memberName}. Ask an admin to reset this device if you need to switch names.`,
+      });
+      return;
+    }
+
     const code = getActiveCode();
     if (verifyMode === 'qr' && !code) {
       setFeedback({
@@ -211,6 +241,11 @@ export function CheckInPage() {
         method: verifyMode === 'qr' ? 'QR' : 'PIN',
         code,
         schedule,
+      });
+      lockDeviceMember({
+        memberId: activeMember.key,
+        memberName: activeMember.name,
+        lockedBy: 'check-in',
       });
       setFeedback({
         type: 'success',
@@ -347,7 +382,7 @@ export function CheckInPage() {
 
         {/* 2. Current Member Status Card */}
         <article className="bg-surface border border-outline rounded-lg p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-lg">
-          <header className="flex items-start justify-between gap-gutter-md">
+          <header className="flex flex-wrap items-start justify-between gap-gutter-sm">
             <div className="flex flex-col gap-gutter-xs">
               <h2 className="font-title text-title-lg text-on-surface">Member Check-In &amp; Out</h2>
               <p className="font-body text-body-sm text-on-surface-variant text-pretty">
@@ -377,59 +412,92 @@ export function CheckInPage() {
             </div>
           )}
 
-          {/* Roster Overlay Picker (Roster-only) */}
+          {/* Roster Overlay Picker (Locked after first check-in or absence report) */}
           <div className="flex flex-col gap-gutter-sm">
             <label
-              htmlFor="open-roster-btn"
+              htmlFor={lockedMember ? undefined : 'open-roster-btn'}
               className="font-label text-label-md text-on-surface"
             >
               Team Member
             </label>
 
-            <button
-              id="open-roster-btn"
-              type="button"
-              onClick={() => setRosterPickerOpen(true)}
-              className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-left flex items-center justify-between gap-gutter-sm focus-visible:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 transition-colors duration-state-change"
-            >
-              <span className="font-body text-body-lg text-on-surface truncate">
-                {selectedRosterMember ? selectedRosterMember.name : 'Choose your name from the roster'}
-              </span>
-              <span className="inline-flex items-center gap-1 font-label text-label-sm text-on-primary-container shrink-0">
-                <span>Pick from roster</span>
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  chevron_right
-                </span>
-              </span>
-            </button>
+            {lockedMember ? (
+              <div className="flex flex-col gap-gutter-xs">
+                <div className="w-full px-gutter-md py-3 rounded bg-surface-canvas border border-outline flex flex-wrap items-center justify-between gap-gutter-sm">
+                  <span className="font-body text-body-lg font-medium text-on-surface truncate">
+                    {selectedRosterMember?.name ?? lockedMember.memberName}
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm shrink-0">
+                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                      lock
+                    </span>
+                    <span>Locked to this device</span>
+                  </span>
+                </div>
+                {lockedMemberMissingFromRoster ? (
+                  <p
+                    role="alert"
+                    className="font-body text-body-sm text-on-surface bg-surface-canvas border border-outline-strong rounded-md px-gutter-md py-2"
+                  >
+                    {lockedMember.memberName} is no longer on the team roster. Ask a mentor or admin to reset this device in the Admin Console before checking in.
+                  </p>
+                ) : (
+                  <p className="font-body text-body-sm text-on-surface-variant">
+                    This device is linked to {selectedRosterMember?.name ?? lockedMember.memberName} for check-in and absence reporting. Picked the wrong name? Ask a mentor or admin to reset this device in the Admin Console.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-gutter-xs">
+                <button
+                  id="open-roster-btn"
+                  type="button"
+                  onClick={() => setRosterPickerOpen(true)}
+                  className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-left flex items-center justify-between gap-gutter-sm focus-visible:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 transition-colors duration-state-change"
+                >
+                  <span className="font-body text-body-lg text-on-surface truncate">
+                    {selectedRosterMember ? selectedRosterMember.name : 'Choose your name from the roster'}
+                  </span>
+                  <span className="inline-flex items-center gap-1 font-label text-label-sm text-on-primary-container shrink-0">
+                    <span>Pick from roster</span>
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      chevron_right
+                    </span>
+                  </span>
+                </button>
+                <p className="font-body text-body-sm text-on-surface-variant">
+                  Once you check in or report an absence, this device will stay linked to your name.
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Dual Action Buttons */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
             <button
               type="button"
-              disabled={submitting || sessionState !== 'active'}
+              disabled={submitting || sessionState !== 'active' || lockedMemberMissingFromRoster}
               onClick={handleCheckIn}
               className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-3.5 rounded-full bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <span className="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">
                 login
               </span>
-              <span className="font-label text-label-lg whitespace-nowrap">
+              <span className="font-label text-label-lg text-center">
                 {submitting ? 'Saving...' : 'Check In (Entering Building)'}
               </span>
             </button>
 
             <button
               type="button"
-              disabled={submitting || !canCheckOut}
+              disabled={submitting || !canCheckOut || lockedMemberMissingFromRoster}
               onClick={handleCheckOut}
               className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-3.5 rounded-full bg-secondary text-on-secondary hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-strong focus-visible:ring-offset-2 transition-opacity duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <span className="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">
                 logout
               </span>
-              <span className="font-label text-label-lg whitespace-nowrap">
+              <span className="font-label text-label-lg text-center">
                 Check Out (Leaving Building)
               </span>
             </button>
@@ -535,7 +603,8 @@ export function CheckInPage() {
                 <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
                   qr_code_scanner
                 </span>
-                <span className="font-label text-label-md whitespace-nowrap">Scan QR Code</span>
+                <span className="font-label text-label-md whitespace-nowrap sm:hidden">Scan QR</span>
+                <span className="font-label text-label-md whitespace-nowrap hidden sm:inline">Scan QR Code</span>
               </button>
 
               <button
@@ -557,7 +626,8 @@ export function CheckInPage() {
                 <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
                   pin
                 </span>
-                <span className="font-label text-label-md whitespace-nowrap">Enter 6-Digit PIN</span>
+                <span className="font-label text-label-md whitespace-nowrap sm:hidden">6-Digit PIN</span>
+                <span className="font-label text-label-md whitespace-nowrap hidden sm:inline">Enter 6-Digit PIN</span>
               </button>
             </div>
 
@@ -639,12 +709,13 @@ export function CheckInPage() {
       </main>
 
       <RosterPickerDialog
-        open={rosterPickerOpen}
+        open={!lockedMember && rosterPickerOpen}
         onClose={() => setRosterPickerOpen(false)}
         members={members}
-        selectedMemberId={selectedMemberId}
+        selectedMemberId={effectiveMemberId}
         allowManual={false}
         onSelectMember={(member) => {
+          if (lockedMember) return;
           setSelectedMemberId(member.id);
           setFeedback(null);
         }}

@@ -1,9 +1,18 @@
 const SAVED_MEMBER_STORAGE_KEY = 'frc10079_selected_member_v1';
+const LOCKED_MEMBER_STORAGE_KEY = 'frc10079_locked_member_v1';
+const DEVICE_LOCK_EVENT = 'frc10079:device-member-lock-change';
 
 export interface SavedMemberSelection {
   isManualMode: boolean;
   selectedMemberId: string;
   manualName: string;
+}
+
+export interface LockedDeviceMember {
+  memberId: string;
+  memberName: string;
+  lockedAt: number;
+  lockedBy: 'check-in' | 'absence';
 }
 
 export function loadSavedMember(): SavedMemberSelection | null {
@@ -27,4 +36,89 @@ export function saveSelectedMember(selection: SavedMemberSelection): void {
   } catch {
     // Ignore storage quota / private mode restrictions
   }
+}
+
+export function loadLockedDeviceMember(): LockedDeviceMember | null {
+  try {
+    const raw = localStorage.getItem(LOCKED_MEMBER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LockedDeviceMember>;
+    const memberId = typeof parsed.memberId === 'string' ? parsed.memberId.trim() : '';
+    const memberName = typeof parsed.memberName === 'string' ? parsed.memberName.trim() : '';
+    if (!memberId || !memberName) return null;
+    return {
+      memberId,
+      memberName,
+      lockedAt: typeof parsed.lockedAt === 'number' ? parsed.lockedAt : Date.now(),
+      lockedBy: parsed.lockedBy === 'absence' ? 'absence' : 'check-in',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function lockDeviceMember(input: {
+  memberId: string;
+  memberName: string;
+  lockedBy: 'check-in' | 'absence';
+}): LockedDeviceMember {
+  const existing = loadLockedDeviceMember();
+  if (existing) {
+    return existing;
+  }
+
+  const nextLock: LockedDeviceMember = {
+    memberId: input.memberId.trim(),
+    memberName: input.memberName.trim(),
+    lockedAt: Date.now(),
+    lockedBy: input.lockedBy,
+  };
+
+  try {
+    localStorage.setItem(LOCKED_MEMBER_STORAGE_KEY, JSON.stringify(nextLock));
+    localStorage.setItem(
+      SAVED_MEMBER_STORAGE_KEY,
+      JSON.stringify({
+        isManualMode: false,
+        selectedMemberId: nextLock.memberId,
+        manualName: '',
+      } satisfies SavedMemberSelection)
+    );
+    window.dispatchEvent(new CustomEvent(DEVICE_LOCK_EVENT));
+  } catch {
+    // Ignore storage quota / private mode restrictions
+  }
+
+  return nextLock;
+}
+
+export function clearLockedDeviceMember(): void {
+  try {
+    localStorage.removeItem(LOCKED_MEMBER_STORAGE_KEY);
+    localStorage.removeItem(SAVED_MEMBER_STORAGE_KEY);
+    window.dispatchEvent(new CustomEvent(DEVICE_LOCK_EVENT));
+  } catch {
+    // Ignore storage quota / private mode restrictions
+  }
+}
+
+export function subscribeLockedDeviceMember(
+  cb: (locked: LockedDeviceMember | null) => void
+): () => void {
+  const emit = () => cb(loadLockedDeviceMember());
+  emit();
+
+  const onLocal = () => emit();
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === null || e.key === LOCKED_MEMBER_STORAGE_KEY) {
+      emit();
+    }
+  };
+
+  window.addEventListener(DEVICE_LOCK_EVENT, onLocal);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    window.removeEventListener(DEVICE_LOCK_EVENT, onLocal);
+    window.removeEventListener('storage', onStorage);
+  };
 }

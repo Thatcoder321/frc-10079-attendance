@@ -21,7 +21,13 @@ import {
   isMeetingDay,
   useCurrentDateKey,
 } from '../lib/dateUtils';
-import { loadSavedMember, saveSelectedMember } from '../lib/memberStorage';
+import { isFirebaseConfigured } from '../lib/firebase';
+import {
+  lockDeviceMember,
+  saveSelectedMember,
+  subscribeLockedDeviceMember,
+  type LockedDeviceMember,
+} from '../lib/memberStorage';
 import type {
   AbsenceRecord,
   EmailNotificationSettings,
@@ -60,9 +66,8 @@ export function ReportAbsencePage() {
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
 
-  const [selectedMemberId, setSelectedMemberId] = useState<string>(
-    () => loadSavedMember()?.selectedMemberId ?? ''
-  );
+  const [lockedMember, setLockedMember] = useState<LockedDeviceMember | null>(null);
+  const [selectedMemberId, setSelectedMemberId] = useState<string>('');
   const [rosterPickerOpen, setRosterPickerOpen] = useState(false);
 
   const [meetingDate, setMeetingDate] = useState(upcomingMeetingKey);
@@ -78,11 +83,23 @@ export function ReportAbsencePage() {
   const confirmDialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
+    return subscribeLockedDeviceMember((locked) => {
+      setLockedMember(locked);
+      if (locked) {
+        setRosterPickerOpen(false);
+        setSelectedMemberId(locked.memberId);
+      } else {
+        setSelectedMemberId('');
+      }
+    });
+  }, []);
+
+  useEffect(() => {
     const unsubMembers = subscribeMembers((list) => {
       setMembers(list);
       setSelectedMemberId((prev) => {
         if (prev && list.some((m) => m.id === prev)) return prev;
-        return list[0]?.id || '';
+        return '';
       });
     });
     const unsubEmail = subscribeEmailSettings(setEmailSettings);
@@ -92,13 +109,20 @@ export function ReportAbsencePage() {
     };
   }, []);
 
-  useEffect(() => {
-    return subscribeAbsencesForMember(selectedMemberId, setAbsences);
-  }, [selectedMemberId]);
+  const effectiveMemberId = lockedMember ? lockedMember.memberId : selectedMemberId;
 
   useEffect(() => {
-    saveSelectedMember({ isManualMode: false, selectedMemberId, manualName: '' });
-  }, [selectedMemberId]);
+    if (!lockedMember) {
+      setAbsences([]);
+      return;
+    }
+    return subscribeAbsencesForMember(lockedMember.memberId, setAbsences);
+  }, [lockedMember]);
+
+  useEffect(() => {
+    if (!effectiveMemberId) return;
+    saveSelectedMember({ isManualMode: false, selectedMemberId: effectiveMemberId, manualName: '' });
+  }, [effectiveMemberId]);
 
   useEffect(() => {
     const dialog = confirmDialogRef.current;
@@ -142,8 +166,12 @@ export function ReportAbsencePage() {
   }, []);
 
   const selectedRosterMember = useMemo(
-    () => members.find((m) => m.id === selectedMemberId) ?? null,
-    [members, selectedMemberId]
+    () => members.find((m) => m.id === effectiveMemberId) ?? null,
+    [members, effectiveMemberId]
+  );
+
+  const lockedMemberMissingFromRoster = Boolean(
+    lockedMember && members.length > 0 && !selectedRosterMember
   );
 
   const resolvedMember = useMemo(() => {
@@ -192,6 +220,14 @@ export function ReportAbsencePage() {
       return;
     }
 
+    if (lockedMember && selectedRosterMember.id !== lockedMember.memberId) {
+      setFeedback({
+        type: 'error',
+        message: `This device is locked to ${lockedMember.memberName}. Ask an admin to reset this device if you need to switch names.`,
+      });
+      return;
+    }
+
     if (!emailSettings.testMode && !isMeetingDay(meetingDate, schedule)) {
       setFeedback({
         type: 'error',
@@ -206,10 +242,23 @@ export function ReportAbsencePage() {
   const handleConfirmedSubmit = async () => {
     setConfirmOpen(false);
     setFeedback(null);
+    if (!selectedRosterMember) {
+      setFeedback({ type: 'error', message: 'Please pick your name from the roster.' });
+      return;
+    }
+    if (lockedMember && resolvedMember.key !== lockedMember.memberId) {
+      setFeedback({
+        type: 'error',
+        message: `This device is locked to ${lockedMember.memberName}. Ask an admin to reset this device if you need to switch names.`,
+      });
+      return;
+    }
+
     setSubmitting(true);
     try {
-      await submitAbsence({
+      const createdAbsence = await submitAbsence({
         date: meetingDate,
+        memberKey: resolvedMember.key,
         memberName: resolvedMember.name,
         subteam: '',
         reason,
@@ -218,18 +267,21 @@ export function ReportAbsencePage() {
         allowAnyDate: emailSettings.testMode,
       });
 
+      lockDeviceMember({
+        memberId: resolvedMember.key,
+        memberName: resolvedMember.name,
+        lockedBy: 'absence',
+      });
+
       let emailSummarySuffix = '.';
-      if (emailSettings.mode === 'individual') {
+      if (isFirebaseConfigured && emailSettings.mode === 'individual') {
         try {
           const response = await fetch('/api/notify-absence', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               type: 'individual',
-              date: meetingDate,
-              memberName: resolvedMember.name,
-              reason,
-              note,
+              absenceId: createdAbsence.id,
             }),
           });
           const data = (await response.json().catch(() => null)) as
@@ -245,7 +297,7 @@ export function ReportAbsencePage() {
         } catch (notifyErr: unknown) {
           console.warn('[notify-absence] request failed:', notifyErr);
         }
-      } else {
+      } else if (emailSettings.mode !== 'individual') {
         emailSummarySuffix = ' — included in the meeting’s mentor absence summary email.';
       }
 
@@ -279,28 +331,64 @@ export function ReportAbsencePage() {
           </header>
 
           <form onSubmit={handleSubmit} className="flex flex-col gap-gutter-lg">
-            {/* Roster Overlay Picker (Roster-only) */}
+            {/* Roster Overlay Picker (Locked after first check-in or absence report) */}
             <div className="flex flex-col gap-gutter-sm">
-              <label htmlFor="absence-roster-btn" className="font-label text-label-md text-on-surface">
+              <label
+                htmlFor={lockedMember ? undefined : 'absence-roster-btn'}
+                className="font-label text-label-md text-on-surface"
+              >
                 Member Name
               </label>
 
-              <button
-                id="absence-roster-btn"
-                type="button"
-                onClick={() => setRosterPickerOpen(true)}
-                className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-left flex items-center justify-between gap-gutter-sm focus-visible:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 transition-colors duration-state-change"
-              >
-                <span className="font-body text-body-md text-on-surface truncate">
-                  {selectedRosterMember ? selectedRosterMember.name : 'Choose your name from the roster'}
-                </span>
-                <span className="inline-flex items-center gap-1 font-label text-label-sm text-on-primary-container shrink-0">
-                  <span>Pick from roster</span>
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                    chevron_right
-                  </span>
-                </span>
-              </button>
+              {lockedMember ? (
+                <div className="flex flex-col gap-gutter-xs">
+                  <div className="w-full px-gutter-md py-3 rounded bg-surface-canvas border border-outline flex flex-wrap items-center justify-between gap-gutter-sm">
+                    <span className="font-body text-body-md font-medium text-on-surface truncate">
+                      {selectedRosterMember?.name ?? lockedMember.memberName}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm shrink-0">
+                      <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                        lock
+                      </span>
+                      <span>Locked to this device</span>
+                    </span>
+                  </div>
+                  {lockedMemberMissingFromRoster ? (
+                    <p
+                      role="alert"
+                      className="font-body text-body-sm text-on-surface bg-surface-canvas border border-outline-strong rounded-md px-gutter-md py-2"
+                    >
+                      {lockedMember.memberName} is no longer on the team roster. Ask a mentor or admin to reset this device in the Admin Console before submitting an absence.
+                    </p>
+                  ) : (
+                    <p className="font-body text-body-sm text-on-surface-variant">
+                      This device is linked to {selectedRosterMember?.name ?? lockedMember.memberName} for check-in and absence reporting. Picked the wrong name? Ask a mentor or admin to reset this device in the Admin Console.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-gutter-xs">
+                  <button
+                    id="absence-roster-btn"
+                    type="button"
+                    onClick={() => setRosterPickerOpen(true)}
+                    className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-left flex items-center justify-between gap-gutter-sm focus-visible:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 transition-colors duration-state-change"
+                  >
+                    <span className="font-body text-body-md text-on-surface truncate">
+                      {selectedRosterMember ? selectedRosterMember.name : 'Choose your name from the roster'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-label text-label-sm text-on-primary-container shrink-0">
+                      <span>Pick from roster</span>
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        chevron_right
+                      </span>
+                    </span>
+                  </button>
+                  <p className="font-body text-body-sm text-on-surface-variant">
+                    Once you report an absence or check in, this device will stay linked to your name.
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Meeting Date (Date Picker + Monday/Thursday Quick-Select Pills) */}
@@ -438,7 +526,7 @@ export function ReportAbsencePage() {
             <footer className="flex items-center justify-end pt-gutter-sm border-t border-outline">
               <button
                 type="submit"
-                disabled={submitting || !selectedDateAllowed}
+                disabled={submitting || !selectedDateAllowed || lockedMemberMissingFromRoster}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-3.5 rounded-full bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <span className="font-label text-label-lg">
@@ -462,7 +550,11 @@ export function ReportAbsencePage() {
             </div>
           </header>
 
-          {upcomingAbsences.length === 0 ? (
+          {!lockedMember ? (
+            <p className="py-gutter-md font-body text-body-sm text-on-surface-variant">
+              Your upcoming absences will appear here after you check in or submit an absence on this device.
+            </p>
+          ) : upcomingAbsences.length === 0 ? (
             <p className="py-gutter-md font-body text-body-sm text-on-surface-variant">
               No upcoming absences reported{resolvedMember.name ? ` for ${resolvedMember.name}` : ''}.
             </p>
@@ -499,12 +591,13 @@ export function ReportAbsencePage() {
       </main>
 
       <RosterPickerDialog
-        open={rosterPickerOpen}
+        open={!lockedMember && rosterPickerOpen}
         onClose={() => setRosterPickerOpen(false)}
         members={members}
-        selectedMemberId={selectedMemberId}
+        selectedMemberId={effectiveMemberId}
         allowManual={false}
         onSelectMember={(member) => {
+          if (lockedMember) return;
           setSelectedMemberId(member.id);
           setFeedback(null);
         }}
