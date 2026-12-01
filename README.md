@@ -1,6 +1,6 @@
 # FRC Team 10079 · Attendance
 
-Web application for **FRC Team 10079** built from the Google Stitch design system (**Black, White, and Blue** Material Design 3 aesthetic) with **Firebase Auth + Firestore** integration and an automatic **Local Demo Mode** fallback.
+Web application for **FRC Team 10079** built from the design system (**Black, White, and Blue** Material Design 3 aesthetic) with **Firebase Auth + Firestore** integration and an automatic **Local Demo Mode** fallback.
 
 ## Features
 
