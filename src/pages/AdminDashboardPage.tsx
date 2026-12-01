@@ -5,6 +5,7 @@ import {
   CheckInFullscreenDialog,
   type CheckInFullscreenHandle,
 } from '../components/CheckInFullscreenDialog';
+import { AddAttendanceEntryDialog } from '../components/AddAttendanceEntryDialog';
 import { EditAttendanceTimeDialog } from '../components/EditAttendanceTimeDialog';
 import { EmailSettingsDialog } from '../components/EmailSettingsDialog';
 import { ImportPastAttendanceDialog } from '../components/ImportPastAttendanceDialog';
@@ -125,6 +126,7 @@ export function AdminDashboardPage() {
   const [lockedDeviceMember, setLockedDeviceMember] = useState<LockedDeviceMember | null>(null);
   const [deviceLockBanner, setDeviceLockBanner] = useState<string | null>(null);
   const [editingRecord, setEditingRecord] = useState<AttendanceRecord | null>(null);
+  const [addEntryOpen, setAddEntryOpen] = useState(false);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [countdown, setCountdown] = useState(() => getTimeUntilMidnight());
@@ -227,6 +229,11 @@ export function AdminDashboardPage() {
   const records = useMemo(
     () => rawRecords.map((r) => normalizeAttendanceRecord(r, nowMs, schedule)),
     [rawRecords, nowMs, schedule]
+  );
+
+  const existingAttendanceMemberKeys = useMemo(
+    () => new Set(records.map((r) => r.memberKey)),
+    [records]
   );
 
   const mergedRows = useMemo<MergedLogRow[]>(() => {
@@ -1005,6 +1012,17 @@ export function AdminDashboardPage() {
 
               <button
                 type="button"
+                onClick={() => setAddEntryOpen(true)}
+                className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md whitespace-nowrap transition-colors duration-state-change"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  person_add
+                </span>
+                <span>Add Entry</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setRosterOpen(true)}
                 className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong hover:bg-surface-hover font-label text-label-md whitespace-nowrap transition-colors duration-state-change"
               >
@@ -1420,6 +1438,21 @@ export function AdminDashboardPage() {
         record={editingRecord}
         schedule={schedule}
         onSaved={(message) => setSheetsBanner({ type: 'success', message })}
+      />
+
+      <AddAttendanceEntryDialog
+        open={addEntryOpen}
+        onClose={() => setAddEntryOpen(false)}
+        defaultDate={selectedDate}
+        members={members}
+        existingMemberKeysForDefaultDate={existingAttendanceMemberKeys}
+        schedule={schedule}
+        onAdded={(message, addedDate) => {
+          setSheetsBanner({ type: 'success', message });
+          if (addedDate !== selectedDate) {
+            setSelectedDate(addedDate);
+          }
+        }}
       />
     </div>
   );

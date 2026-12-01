@@ -1231,6 +1231,79 @@ export async function adminUpdateAttendanceTimes(input: {
   return updatedRecord;
 }
 
+export async function adminAddAttendanceEntry(input: {
+  dateKey: string;
+  member: TeamMember;
+  enteredAt: number;
+  leftAt: number | null;
+}): Promise<AttendanceRecord> {
+  const dateKey = input.dateKey.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+    throw new Error('Please select a valid meeting date.');
+  }
+
+  const memberKey = input.member.id.trim();
+  const memberName = input.member.name.trim();
+  if (!memberKey || !memberName) {
+    throw new Error('Please select a team member from the roster.');
+  }
+
+  if (!Number.isFinite(input.enteredAt) || input.enteredAt <= 0) {
+    throw new Error('Please enter a valid Time In.');
+  }
+  if (input.leftAt !== null && (!Number.isFinite(input.leftAt) || input.leftAt < input.enteredAt)) {
+    throw new Error('Time Out cannot be earlier than Time In.');
+  }
+
+  const docId = `${dateKey}_${memberKey}`;
+  const now = Date.now();
+  const status: AttendanceStatus = input.leftAt !== null ? 'left' : 'in';
+  const durationMinutes =
+    input.leftAt !== null
+      ? Math.max(0, Math.floor((input.leftAt - input.enteredAt) / 60000))
+      : null;
+
+  const record: AttendanceRecord = {
+    id: docId,
+    date: dateKey,
+    memberKey,
+    memberName,
+    subteam: input.member.subteam || 'Member',
+    status,
+    enteredAt: input.enteredAt,
+    leftAt: input.leftAt,
+    durationMinutes,
+    method: 'Admin',
+    forceSignedOut: false,
+    imported: false,
+    updatedAt: now,
+  };
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    store.attendance[docId] = record;
+    writeDemoStore(store);
+    return record;
+  }
+
+  await setDoc(doc(db, 'attendance', docId), {
+    date: record.date,
+    memberKey: record.memberKey,
+    memberName: record.memberName,
+    subteam: record.subteam,
+    status: record.status,
+    enteredAt: record.enteredAt,
+    leftAt: record.leftAt,
+    durationMinutes: record.durationMinutes,
+    method: 'Admin',
+    forceSignedOut: false,
+    imported: false,
+    updatedAt: now,
+  });
+  triggerSheetsSyncInBackground();
+  return record;
+}
+
 export async function deleteAttendanceRecord(recordId: string): Promise<void> {
   if (!isFirebaseConfigured || !db) {
     const store = readDemoStore();
