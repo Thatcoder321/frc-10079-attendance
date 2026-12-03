@@ -59,7 +59,7 @@ import type {
   TeamMember,
 } from '../types/attendance';
 
-type FilterStatus = 'all' | 'in' | 'left' | 'forced' | 'absent';
+type FilterStatus = 'all' | 'in' | 'left' | 'forced';
 
 interface MergedLogRow {
   id: string;
@@ -258,42 +258,24 @@ export function AdminDashboardPage() {
       });
     }
 
-    for (const a of absences) {
-      if (a.date !== selectedDate) continue;
-      if (!map.has(a.memberKey)) {
-        map.set(a.memberKey, {
-          id: a.id,
-          memberKey: a.memberKey,
-          memberName: a.memberName,
-          subteam: a.subteam,
-          status: 'absent',
-          forceSignedOut: false,
-          enteredAt: null,
-          leftAt: null,
-          durationMinutes: null,
-          imported: false,
-          methodText: a.note ? `Absence (${a.reason}: ${a.note})` : `Absence (${a.reason})`,
-          rawRecord: null,
-        });
-      }
-    }
-
     return Array.from(map.values()).sort((a, b) => a.memberName.localeCompare(b.memberName));
-  }, [absences, records, selectedDate]);
+  }, [forceLabel, records]);
 
   const stats = useMemo(() => {
     let inBuilding = 0;
     let checkedOut = 0;
     let forceSignedOutCount = 0;
-    let absent = 0;
     for (const row of mergedRows) {
       if (row.status === 'in') inBuilding++;
       else if (row.status === 'left') {
         checkedOut++;
         if (row.forceSignedOut) forceSignedOutCount++;
-      } else if (row.status === 'absent') absent++;
+      }
     }
-    const total = Math.max(1, mergedRows.length, members.length);
+    const absent = absences.filter(
+      (a) => a.date === selectedDate && !existingAttendanceMemberKeys.has(a.memberKey)
+    ).length;
+    const total = Math.max(1, mergedRows.length + absent, members.length);
     return {
       inBuilding,
       checkedOut,
@@ -304,7 +286,7 @@ export function AdminDashboardPage() {
       leftPct: Math.min(100, Math.round((checkedOut / total) * 100)),
       absentPct: Math.min(100, Math.round((absent / total) * 100)),
     };
-  }, [members.length, mergedRows]);
+  }, [absences, existingAttendanceMemberKeys, members.length, mergedRows, selectedDate]);
 
   const visibleRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -657,21 +639,55 @@ export function AdminDashboardPage() {
 
           {/* Right: Date Picker, Display Fullscreen, Admin Chip + Sign Out */}
           <div className="flex items-center gap-2 sm:gap-gutter-md shrink-0">
-            <label className="hidden md:flex items-center gap-gutter-xs px-3 py-1.5 rounded-full bg-surface border border-outline text-on-surface cursor-pointer hover:border-outline-strong">
-              <span className="material-symbols-outlined text-[18px] text-on-surface-variant" aria-hidden="true">
-                calendar_today
-              </span>
-              <span className="font-label text-label-md whitespace-nowrap">
-                {formatShortDate(selectedDate)}
-              </span>
-              <input
-                type="date"
-                aria-label="Filter log by date"
-                value={selectedDate}
-                onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
-                className="sr-only"
-              />
-            </label>
+            <div className="hidden md:flex items-center gap-gutter-xs">
+              <div
+                className={`relative inline-flex items-center gap-gutter-xs px-3 py-1.5 rounded-full border text-on-surface cursor-pointer focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 transition-colors duration-state-change ${
+                  selectedDate !== todayKey
+                    ? 'bg-primary-container/50 border-primary text-on-primary-container'
+                    : 'bg-surface border-outline hover:border-outline-strong'
+                }`}
+              >
+                <span
+                  className="material-symbols-outlined text-[18px] text-on-surface-variant pointer-events-none"
+                  aria-hidden="true"
+                >
+                  calendar_today
+                </span>
+                <span className="font-label text-label-md whitespace-nowrap pointer-events-none">
+                  {formatShortDate(selectedDate)}
+                </span>
+                <span
+                  className="material-symbols-outlined text-[16px] text-on-surface-variant pointer-events-none"
+                  aria-hidden="true"
+                >
+                  expand_more
+                </span>
+                <input
+                  type="date"
+                  aria-label="Filter log by date"
+                  value={selectedDate}
+                  onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
+                  onClick={(e) => {
+                    try {
+                      e.currentTarget.showPicker?.();
+                    } catch {
+                      // Fallback to native browser date input interaction
+                    }
+                  }}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
+                />
+              </div>
+
+              {selectedDate !== todayKey && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate(todayKey)}
+                  className="px-2.5 py-1.5 rounded-full bg-primary-container text-on-primary-container hover:opacity-90 font-label text-label-sm whitespace-nowrap transition-opacity duration-state-change"
+                >
+                  Today
+                </button>
+              )}
+            </div>
 
             <button
               type="button"
@@ -888,7 +904,7 @@ export function AdminDashboardPage() {
               <div className="flex items-center justify-between gap-gutter-sm">
                 <div className="flex flex-col">
                   <span className="font-label text-label-md text-on-surface-variant">
-                    Checked Out Today
+                    {selectedDate === todayKey ? 'Checked Out Today' : 'Checked Out'}
                   </span>
                   {stats.forceSignedOutCount > 0 && (
                     <span className="font-body text-body-sm text-on-surface-variant">
@@ -949,17 +965,44 @@ export function AdminDashboardPage() {
                 <h2 id="attendance-log-heading" className="font-title text-title-lg text-on-surface">
                   Attendance Log · {formatShortDate(selectedDate)}
                 </h2>
-                <input
-                  type="date"
-                  aria-label="Select attendance log date"
-                  value={selectedDate}
-                  onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
-                  className="md:hidden px-2.5 py-1 rounded bg-surface border border-outline font-mono text-mono-sm text-on-surface"
-                />
+                <div className="md:hidden relative inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface border border-outline hover:border-outline-strong text-on-surface focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 cursor-pointer">
+                  <span
+                    className="material-symbols-outlined text-[16px] text-on-surface-variant pointer-events-none"
+                    aria-hidden="true"
+                  >
+                    calendar_today
+                  </span>
+                  <span className="font-label text-label-sm whitespace-nowrap pointer-events-none">
+                    Choose Date
+                  </span>
+                  <input
+                    type="date"
+                    aria-label="Select attendance log date"
+                    value={selectedDate}
+                    onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
+                    onClick={(e) => {
+                      try {
+                        e.currentTarget.showPicker?.();
+                      } catch {
+                        // Fallback to native browser date input interaction
+                      }
+                    }}
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
+                  />
+                </div>
+                {selectedDate !== todayKey && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate(todayKey)}
+                    className="px-2.5 py-1 rounded-full bg-primary-container text-on-primary-container hover:opacity-90 font-label text-label-sm whitespace-nowrap transition-opacity duration-state-change"
+                  >
+                    Back to Today
+                  </button>
+                )}
               </div>
               <p className="font-body text-body-sm text-on-surface-variant">
                 {stats.totalAccounted} team {stats.totalAccounted === 1 ? 'member' : 'members'}{' '}
-                accounted for in this session
+                attended this session
               </p>
             </div>
 
@@ -989,7 +1032,6 @@ export function AdminDashboardPage() {
                     { key: 'in', label: 'In Building' },
                     { key: 'left', label: 'Left' },
                     { key: 'forced', label: 'Force Out' },
-                    { key: 'absent', label: 'Absent' },
                   ] as const
                 ).map((item) => {
                   const active = statusFilter === item.key;
