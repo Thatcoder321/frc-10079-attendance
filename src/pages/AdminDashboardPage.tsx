@@ -133,6 +133,9 @@ export function AdminDashboardPage() {
   const [editingRecord, setEditingRecord] = useState<AttendanceRecord | null>(null);
   const [addEntryOpen, setAddEntryOpen] = useState(false);
   const [summaryMember, setSummaryMember] = useState<{ key: string; name: string } | null>(null);
+  const [attendanceLogExpanded, setAttendanceLogExpanded] = useState(true);
+  const [summaryExpanded, setSummaryExpanded] = useState(false);
+  const [absencesLogExpanded, setAbsencesLogExpanded] = useState(true);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [countdown, setCountdown] = useState(() => getTimeUntilMidnight());
@@ -454,6 +457,7 @@ export function AdminDashboardPage() {
 
   const jumpToMemberSummary = (memberKey: string, memberName: string) => {
     setSummaryMember({ key: memberKey, name: memberName });
+    setSummaryExpanded(true);
     document.getElementById('member-summary-section')?.scrollIntoView({ behavior: 'smooth' });
   };
 
@@ -952,6 +956,7 @@ export function AdminDashboardPage() {
                   {futureAbsenceCount > 0 && (
                     <a
                       href="#upcoming-absences-section"
+                      onClick={() => setAbsencesLogExpanded(true)}
                       className="font-body text-body-sm text-on-primary-container hover:underline underline-offset-4"
                     >
                       {futureAbsenceCount} upcoming for future meetings
@@ -978,12 +983,29 @@ export function AdminDashboardPage() {
           className="bg-surface border border-outline rounded-lg overflow-hidden flex flex-col"
         >
           {/* Table Toolbar */}
-          <div className="p-gutter-md sm:p-gutter-lg border-b border-outline flex flex-col xl:flex-row xl:items-center xl:justify-between gap-gutter-md">
+          <div
+            className={`p-gutter-md sm:p-gutter-lg flex flex-col xl:flex-row xl:items-center xl:justify-between gap-gutter-md ${
+              attendanceLogExpanded || sheetsBanner ? 'border-b border-outline' : ''
+            }`}
+          >
             <div className="flex flex-col gap-gutter-xs">
               <div className="flex flex-wrap items-center gap-gutter-sm">
-                <h2 id="attendance-log-heading" className="font-title text-title-lg text-on-surface">
-                  Attendance Log · {formatShortDate(selectedDate)}
-                </h2>
+                <button
+                  type="button"
+                  aria-expanded={attendanceLogExpanded}
+                  onClick={() => setAttendanceLogExpanded((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+                >
+                  <span
+                    className="material-symbols-outlined text-[22px] text-on-surface-variant group-hover:text-on-surface shrink-0"
+                    aria-hidden="true"
+                  >
+                    {attendanceLogExpanded ? 'expand_less' : 'expand_more'}
+                  </span>
+                  <h2 id="attendance-log-heading" className="font-title text-title-lg text-on-surface">
+                    Attendance Log · {formatShortDate(selectedDate)}
+                  </h2>
+                </button>
                 <CalendarDatePicker
                   value={selectedDate}
                   onChange={setSelectedDate}
@@ -1179,7 +1201,8 @@ export function AdminDashboardPage() {
           )}
 
           {/* Responsive Table Container */}
-          <div className="overflow-x-auto">
+          {attendanceLogExpanded && (
+            <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-outline bg-surface-canvas">
@@ -1328,6 +1351,7 @@ export function AdminDashboardPage() {
               </tbody>
             </table>
           </div>
+          )}
         </section>
 
         {/* Individual Member Summary Card */}
@@ -1337,11 +1361,17 @@ export function AdminDashboardPage() {
           schedule={schedule}
           todayKey={todayKey}
           nowMs={nowMs}
+          expanded={summaryExpanded}
+          onToggleExpanded={() => setSummaryExpanded((prev) => !prev)}
           selectedMemberKey={summaryMember?.key ?? ''}
           selectedMemberFallbackName={summaryMember?.name}
-          onSelectMember={(key, name) => setSummaryMember({ key, name })}
+          onSelectMember={(key, name) => {
+            setSummaryMember({ key, name });
+            setSummaryExpanded(true);
+          }}
           onJumpToDate={(dateKey) => {
             setSelectedDate(dateKey);
+            setAttendanceLogExpanded(true);
             document.getElementById('attendance-log-heading')?.scrollIntoView({ behavior: 'smooth' });
           }}
           onEditRecord={(record) => setEditingRecord(record)}
@@ -1353,20 +1383,37 @@ export function AdminDashboardPage() {
           aria-labelledby="upcoming-absences-heading"
           className="bg-surface border border-outline rounded-lg overflow-hidden flex flex-col"
         >
-          <div className="p-gutter-md sm:p-gutter-lg border-b border-outline flex flex-wrap items-center justify-between gap-gutter-md">
-            <div className="flex flex-col gap-gutter-xs">
-              <div className="flex items-center gap-gutter-sm">
-                <h2 id="upcoming-absences-heading" className="font-title text-title-lg text-on-surface">
-                  {showAllAbsences ? 'All Reported Absences' : 'Upcoming Reported Absences'}
-                </h2>
-                <span className="px-2.5 py-0.5 rounded-full bg-surface-canvas border border-outline font-mono text-mono-sm tabular-nums text-on-surface-variant">
-                  {upcomingAbsences.length}
-                </span>
+          <div
+            className={`p-gutter-md sm:p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md ${
+              absencesLogExpanded ? 'border-b border-outline' : ''
+            }`}
+          >
+            <button
+              type="button"
+              aria-expanded={absencesLogExpanded}
+              onClick={() => setAbsencesLogExpanded((prev) => !prev)}
+              className="flex items-start gap-gutter-xs text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+            >
+              <span
+                className="material-symbols-outlined text-[22px] text-on-surface-variant group-hover:text-on-surface mt-0.5 shrink-0"
+                aria-hidden="true"
+              >
+                {absencesLogExpanded ? 'expand_less' : 'expand_more'}
+              </span>
+              <div className="flex flex-col gap-gutter-xs">
+                <div className="flex items-center gap-gutter-sm">
+                  <h2 id="upcoming-absences-heading" className="font-title text-title-lg text-on-surface">
+                    {showAllAbsences ? 'All Reported Absences' : 'Upcoming Reported Absences'}
+                  </h2>
+                  <span className="px-2.5 py-0.5 rounded-full bg-surface-canvas border border-outline font-mono text-mono-sm tabular-nums text-on-surface-variant">
+                    {upcomingAbsences.length}
+                  </span>
+                </div>
+                <p className="font-body text-body-sm text-on-surface-variant">
+                  Future and today’s advance absence notices submitted by team members.
+                </p>
               </div>
-              <p className="font-body text-body-sm text-on-surface-variant">
-                Future and today’s advance absence notices submitted by team members.
-              </p>
-            </div>
+            </button>
 
             <div className="flex flex-wrap items-center gap-gutter-sm">
               <span className="px-3 py-1.5 rounded-full bg-surface-canvas border border-outline font-label text-label-sm text-on-surface-variant">
@@ -1393,7 +1440,8 @@ export function AdminDashboardPage() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          {absencesLogExpanded && (
+            <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-outline bg-surface-canvas">
@@ -1485,6 +1533,7 @@ export function AdminDashboardPage() {
               </tbody>
             </table>
           </div>
+          )}
         </section>
 
         {!lockedDeviceMember && (

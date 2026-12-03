@@ -30,6 +30,8 @@ interface MemberSummarySectionProps {
   schedule: MeetingSchedule;
   todayKey: string;
   nowMs: number;
+  expanded: boolean;
+  onToggleExpanded: () => void;
   selectedMemberKey: string;
   selectedMemberFallbackName?: string;
   onSelectMember: (memberKey: string, memberName: string) => void;
@@ -72,6 +74,8 @@ export function MemberSummarySection({
   schedule,
   todayKey,
   nowMs,
+  expanded,
+  onToggleExpanded,
   selectedMemberKey,
   selectedMemberFallbackName,
   onSelectMember,
@@ -82,6 +86,8 @@ export function MemberSummarySection({
   const [loadingRecords, setLoadingRecords] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
 
+  const [meetingsExpanded, setMeetingsExpanded] = useState(true);
+  const [absencesExpanded, setAbsencesExpanded] = useState(true);
   const [meetingSearch, setMeetingSearch] = useState('');
   const [absenceFilter, setAbsenceFilter] = useState<MemberAbsenceFilter>('all');
   const [absenceSearch, setAbsenceSearch] = useState('');
@@ -243,36 +249,67 @@ export function MemberSummarySection({
       className="bg-surface border border-outline rounded-lg overflow-hidden flex flex-col"
     >
       {/* Top Toolbar */}
-      <div className="p-gutter-md sm:p-gutter-lg border-b border-outline flex flex-col md:flex-row md:items-center md:justify-between gap-gutter-md">
-        <div className="flex flex-col gap-gutter-xs">
-          <h2 id="member-summary-heading" className="font-title text-title-lg text-on-surface">
-            Individual Member Summary
-          </h2>
-          <p className="font-body text-body-sm text-on-surface-variant">
-            View average meeting duration, searchable attendance history, and all past &amp; upcoming absences for any member.
-          </p>
-        </div>
-
+      <div
+        className={`p-gutter-md sm:p-gutter-lg flex flex-col md:flex-row md:items-center md:justify-between gap-gutter-md ${
+          expanded ? 'border-b border-outline' : ''
+        }`}
+      >
         <button
           type="button"
-          onClick={() => setPickerOpen(true)}
-          className="inline-flex items-center justify-between gap-gutter-sm px-gutter-md py-2.5 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change shrink-0 min-w-[220px]"
+          aria-expanded={expanded}
+          onClick={onToggleExpanded}
+          className="flex items-start gap-gutter-sm text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
         >
-          <span className="inline-flex items-center gap-gutter-xs min-w-0">
-            <span className="material-symbols-outlined text-[18px] text-primary shrink-0" aria-hidden="true">
-              person_search
-            </span>
-            <span className="truncate">
-              {displayName || 'Select a team member'}
-            </span>
+          <span
+            className="material-symbols-outlined text-[22px] text-on-surface-variant group-hover:text-on-surface mt-0.5 shrink-0 transition-transform duration-state-change"
+            aria-hidden="true"
+          >
+            {expanded ? 'expand_less' : 'expand_more'}
           </span>
-          <span className="font-label text-label-sm text-on-primary-container shrink-0">
-            Change
-          </span>
+          <div className="flex flex-col gap-gutter-xs">
+            <h2 id="member-summary-heading" className="font-title text-title-lg text-on-surface">
+              Individual Member Summary
+            </h2>
+            <p className="font-body text-body-sm text-on-surface-variant">
+              View average meeting duration, searchable attendance history, and all past &amp; upcoming absences for any member.
+            </p>
+          </div>
         </button>
+
+        <div className="flex flex-wrap items-center gap-gutter-sm shrink-0">
+          <button
+            type="button"
+            onClick={() => setPickerOpen(true)}
+            className="inline-flex items-center justify-between gap-gutter-sm px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change min-w-[200px]"
+          >
+            <span className="inline-flex items-center gap-gutter-xs min-w-0">
+              <span className="material-symbols-outlined text-[18px] text-primary shrink-0" aria-hidden="true">
+                person_search
+              </span>
+              <span className="truncate">
+                {displayName || 'Select a team member'}
+              </span>
+            </span>
+            <span className="font-label text-label-sm text-on-primary-container shrink-0">
+              Change
+            </span>
+          </button>
+
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={onToggleExpanded}
+            className="inline-flex items-center gap-1 px-3 py-2 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong hover:bg-surface-hover font-label text-label-sm transition-colors duration-state-change"
+          >
+            <span>{expanded ? 'Collapse' : 'Expand'}</span>
+            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              {expanded ? 'expand_less' : 'expand_more'}
+            </span>
+          </button>
+        </div>
       </div>
 
-      {!selectedMemberKey ? (
+      {expanded && (!selectedMemberKey ? (
         <div className="p-gutter-xl text-center">
           <p className="font-body text-body-md text-on-surface-variant">
             Select a team member above (or click any member name in the Attendance Log) to view their full summary.
@@ -374,8 +411,23 @@ export function MemberSummarySection({
 
           {/* Searchable Attended Meetings List */}
           <div className="border border-outline rounded-lg overflow-hidden flex flex-col">
-            <div className="p-gutter-md bg-surface-canvas border-b border-outline flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter-sm">
-              <div className="flex items-center gap-gutter-xs">
+            <div
+              className={`p-gutter-md bg-surface-canvas flex flex-col sm:flex-row sm:items-center sm:justify-between gap-gutter-sm ${
+                meetingsExpanded ? 'border-b border-outline' : ''
+              }`}
+            >
+              <button
+                type="button"
+                aria-expanded={meetingsExpanded}
+                onClick={() => setMeetingsExpanded((prev) => !prev)}
+                className="flex items-center gap-gutter-xs text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+              >
+                <span
+                  className="material-symbols-outlined text-[20px] text-on-surface-variant group-hover:text-on-surface shrink-0"
+                  aria-hidden="true"
+                >
+                  {meetingsExpanded ? 'expand_less' : 'expand_more'}
+                </span>
                 <h4 className="font-title text-title-md text-on-surface">
                   Attended Meetings
                 </h4>
@@ -383,27 +435,29 @@ export function MemberSummarySection({
                   {filteredMeetings.length}
                   {meetingSearch.trim() ? ` / ${attendedRecords.length}` : ''}
                 </span>
-              </div>
+              </button>
 
-              <search className="relative flex items-center w-full sm:w-72">
-                <span
-                  className="material-symbols-outlined text-[18px] text-on-surface-variant absolute left-3 pointer-events-none"
-                  aria-hidden="true"
-                >
-                  search
-                </span>
-                <input
-                  type="search"
-                  value={meetingSearch}
-                  onChange={(e) => setMeetingSearch(e.target.value)}
-                  placeholder="Search date (e.g. Nov 30, Dec, Mon)..."
-                  aria-label="Search member meeting dates"
-                  className="w-full pl-9 pr-3 py-1.5 rounded-full bg-surface border border-outline text-body-sm text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
-                />
-              </search>
+              {meetingsExpanded && (
+                <search className="relative flex items-center w-full sm:w-72">
+                  <span
+                    className="material-symbols-outlined text-[18px] text-on-surface-variant absolute left-3 pointer-events-none"
+                    aria-hidden="true"
+                  >
+                    search
+                  </span>
+                  <input
+                    type="search"
+                    value={meetingSearch}
+                    onChange={(e) => setMeetingSearch(e.target.value)}
+                    placeholder="Search date (e.g. Nov 30, Dec, Mon)..."
+                    aria-label="Search member meeting dates"
+                    className="w-full pl-9 pr-3 py-1.5 rounded-full bg-surface border border-outline text-body-sm text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
+                  />
+                </search>
+              )}
             </div>
 
-            {loadingRecords ? (
+            {meetingsExpanded && (loadingRecords ? (
               <p className="p-gutter-lg text-center font-body text-body-sm text-on-surface-variant">
                 Loading attendance history...
               </p>
@@ -547,13 +601,28 @@ export function MemberSummarySection({
                   </tbody>
                 </table>
               </div>
-            )}
+            ))}
           </div>
 
           {/* Member Absences (Past & Upcoming) */}
           <div className="border border-outline rounded-lg overflow-hidden flex flex-col">
-            <div className="p-gutter-md bg-surface-canvas border-b border-outline flex flex-col lg:flex-row lg:items-center lg:justify-between gap-gutter-sm">
-              <div className="flex items-center gap-gutter-xs">
+            <div
+              className={`p-gutter-md bg-surface-canvas flex flex-col lg:flex-row lg:items-center lg:justify-between gap-gutter-sm ${
+                absencesExpanded ? 'border-b border-outline' : ''
+              }`}
+            >
+              <button
+                type="button"
+                aria-expanded={absencesExpanded}
+                onClick={() => setAbsencesExpanded((prev) => !prev)}
+                className="flex items-center gap-gutter-xs text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+              >
+                <span
+                  className="material-symbols-outlined text-[20px] text-on-surface-variant group-hover:text-on-surface shrink-0"
+                  aria-hidden="true"
+                >
+                  {absencesExpanded ? 'expand_less' : 'expand_more'}
+                </span>
                 <h4 className="font-title text-title-md text-on-surface">
                   Member Absences (Past &amp; Upcoming)
                 </h4>
@@ -563,59 +632,61 @@ export function MemberSummarySection({
                     ? ` / ${memberAbsences.length}`
                     : ''}
                 </span>
-              </div>
+              </button>
 
-              <div className="flex flex-wrap items-center gap-gutter-sm">
-                <div
-                  role="group"
-                  aria-label="Filter member absences"
-                  className="flex items-center gap-1"
-                >
-                  {(
-                    [
-                      { key: 'all', label: 'All' },
-                      { key: 'past', label: 'Past' },
-                      { key: 'upcoming', label: 'Upcoming' },
-                    ] as const
-                  ).map((tab) => {
-                    const active = absenceFilter === tab.key;
-                    return (
-                      <button
-                        key={tab.key}
-                        type="button"
-                        onClick={() => setAbsenceFilter(tab.key)}
-                        className={
-                          active
-                            ? 'px-2.5 py-1 rounded-full bg-primary text-on-primary font-label text-label-sm transition-colors duration-state-change'
-                            : 'px-2.5 py-1 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong font-label text-label-sm transition-colors duration-state-change'
-                        }
-                      >
-                        {tab.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <search className="relative flex items-center w-full sm:w-64">
-                  <span
-                    className="material-symbols-outlined text-[18px] text-on-surface-variant absolute left-3 pointer-events-none"
-                    aria-hidden="true"
+              {absencesExpanded && (
+                <div className="flex flex-wrap items-center gap-gutter-sm">
+                  <div
+                    role="group"
+                    aria-label="Filter member absences"
+                    className="flex items-center gap-1"
                   >
-                    search
-                  </span>
-                  <input
-                    type="search"
-                    value={absenceSearch}
-                    onChange={(e) => setAbsenceSearch(e.target.value)}
-                    placeholder="Search absence date or reason..."
-                    aria-label="Search member absences"
-                    className="w-full pl-9 pr-3 py-1.5 rounded-full bg-surface border border-outline text-body-sm text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
-                  />
-                </search>
-              </div>
+                    {(
+                      [
+                        { key: 'all', label: 'All' },
+                        { key: 'past', label: 'Past' },
+                        { key: 'upcoming', label: 'Upcoming' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = absenceFilter === tab.key;
+                      return (
+                        <button
+                          key={tab.key}
+                          type="button"
+                          onClick={() => setAbsenceFilter(tab.key)}
+                          className={
+                            active
+                              ? 'px-2.5 py-1 rounded-full bg-primary text-on-primary font-label text-label-sm transition-colors duration-state-change'
+                              : 'px-2.5 py-1 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong font-label text-label-sm transition-colors duration-state-change'
+                          }
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <search className="relative flex items-center w-full sm:w-64">
+                    <span
+                      className="material-symbols-outlined text-[18px] text-on-surface-variant absolute left-3 pointer-events-none"
+                      aria-hidden="true"
+                    >
+                      search
+                    </span>
+                    <input
+                      type="search"
+                      value={absenceSearch}
+                      onChange={(e) => setAbsenceSearch(e.target.value)}
+                      placeholder="Search absence date or reason..."
+                      aria-label="Search member absences"
+                      className="w-full pl-9 pr-3 py-1.5 rounded-full bg-surface border border-outline text-body-sm text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
+                    />
+                  </search>
+                </div>
+              )}
             </div>
 
-            {filteredAbsences.length === 0 ? (
+            {absencesExpanded && (filteredAbsences.length === 0 ? (
               <p className="p-gutter-lg text-center font-body text-body-sm text-on-surface-variant">
                 {memberAbsences.length === 0
                   ? `No absences reported for ${displayName}.`
@@ -682,10 +753,10 @@ export function MemberSummarySection({
                   );
                 })}
               </ul>
-            )}
+            ))}
           </div>
         </div>
-      )}
+      ))}
 
       <RosterPickerDialog
         open={pickerOpen}
