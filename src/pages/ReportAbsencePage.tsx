@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { CalendarDatePicker } from '../components/CalendarDatePicker';
 import { RosterPickerDialog } from '../components/RosterPickerDialog';
 import { StatusBadge } from '../components/StatusBadge';
 import { TopNav } from '../components/TopNav';
@@ -396,14 +397,14 @@ export function ReportAbsencePage() {
               <label htmlFor="absence-date-input" className="font-label text-label-md text-on-surface">
                 Meeting Date
               </label>
-              <input
+              <CalendarDatePicker
                 id="absence-date-input"
-                name="meetingDate"
-                type="date"
-                required
+                ariaLabel="Choose meeting date"
                 value={meetingDate}
-                onChange={(e) => setMeetingDate(e.target.value)}
-                className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong font-mono text-mono-md tabular-nums text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change"
+                onChange={setMeetingDate}
+                schedule={schedule}
+                disableNonMeetingDays={!emailSettings.testMode}
+                quickActions="absence"
               />
               <span className="font-body text-body-sm text-on-surface-variant">
                 Meetings are held {scheduleLabel}.

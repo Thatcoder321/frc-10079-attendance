@@ -183,6 +183,29 @@ export function formatShortDate(dateKey: string): string {
   });
 }
 
+export function formatPickerDateLabel(dateKey: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey.trim())) {
+    return 'Select date';
+  }
+  const todayKey = getLocalDateKey();
+  const date = parseDateKey(dateKey);
+  const formatted = date.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  return dateKey === todayKey ? `Today · ${formatted}` : formatted;
+}
+
+export function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(dateKey.trim())
+    ? parseDateKey(dateKey)
+    : new Date();
+  date.setDate(date.getDate() + deltaDays);
+  return getLocalDateKey(date);
+}
+
 /** Returns the next scheduled meeting day strictly after `fromDate`. */
 export function getNextMeetingDateKey(
   fromDate: Date = new Date(),

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { CalendarDatePicker } from './CalendarDatePicker';
 import {
   saveEmailSettings,
   sendAbsenceDigestEmail,
@@ -334,17 +335,23 @@ export function EmailSettingsDialog({
             </div>
 
             <div className="flex flex-wrap items-end justify-between gap-gutter-md bg-surface-canvas border border-outline rounded-md p-gutter-md">
-              <label className="flex flex-col gap-1">
-                <span className="font-label text-label-sm text-on-surface">Meeting Date</span>
-                <input
-                  type="date"
+              <div className="flex flex-col gap-1 min-w-[220px] flex-1 sm:flex-initial">
+                <label
+                  htmlFor="email-settings-date-picker"
+                  className="font-label text-label-sm text-on-surface"
+                >
+                  Meeting Date
+                </label>
+                <CalendarDatePicker
+                  id="email-settings-date-picker"
+                  ariaLabel="Choose mass email meeting date"
                   value={targetDate}
-                  onChange={(e) => {
-                    if (e.target.value) setTargetDate(e.target.value);
-                  }}
-                  className="px-3 py-2 rounded bg-surface border border-outline font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
+                  onChange={setTargetDate}
+                  schedule={schedule}
+                  quickActions="admin"
+                  className="!py-2 !px-3 !text-mono-sm"
                 />
-              </label>
+              </div>
 
               <div className="flex flex-col items-start sm:items-end gap-gutter-xs">
                 <span className="font-body text-body-sm text-on-surface-variant">

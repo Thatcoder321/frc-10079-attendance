@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { CalendarDatePicker } from './CalendarDatePicker';
 import { adminAddAttendanceEntry } from '../lib/attendanceService';
 import {
   dateKeyAndTimeToMs,
@@ -328,16 +329,23 @@ export function AddAttendanceEntryDialog({
           </div>
 
           {/* Meeting Date */}
-          <label className="flex flex-col gap-gutter-xs">
-            <span className="font-label text-label-sm text-on-surface">Meeting Date</span>
-            <input
-              type="date"
-              required
+          <div className="flex flex-col gap-gutter-xs">
+            <label
+              htmlFor="add-entry-date-picker"
+              className="font-label text-label-sm text-on-surface"
+            >
+              Meeting Date
+            </label>
+            <CalendarDatePicker
+              id="add-entry-date-picker"
+              ariaLabel="Choose attendance entry date"
               value={date}
-              onChange={(e) => handleDateChange(e.target.value)}
-              className="w-full px-3 py-2.5 rounded bg-surface border border-outline hover:border-outline-strong font-mono text-mono-md text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
+              onChange={handleDateChange}
+              schedule={schedule}
+              quickActions="admin"
+              className="!py-2.5 !px-3"
             />
-          </label>
+          </div>
 
           {/* Time In / Time Out */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">

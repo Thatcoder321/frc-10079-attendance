@@ -6,6 +6,7 @@ import {
   type CheckInFullscreenHandle,
 } from '../components/CheckInFullscreenDialog';
 import { AddAttendanceEntryDialog } from '../components/AddAttendanceEntryDialog';
+import { CalendarDatePicker } from '../components/CalendarDatePicker';
 import { EditAttendanceTimeDialog } from '../components/EditAttendanceTimeDialog';
 import { EmailSettingsDialog } from '../components/EmailSettingsDialog';
 import { ImportPastAttendanceDialog } from '../components/ImportPastAttendanceDialog';
@@ -60,6 +61,9 @@ import type {
 } from '../types/attendance';
 
 type FilterStatus = 'all' | 'in' | 'left' | 'forced';
+
+const GOOGLE_SHEET_URL =
+  'https://docs.google.com/spreadsheets/d/1GC94Ehfx0915WGBJtp1mDLtvIg2Y3PLklzd2dJM21p4/edit?usp=sharing';
 
 interface MergedLogRow {
   id: string;
@@ -640,43 +644,45 @@ export function AdminDashboardPage() {
           {/* Right: Date Picker, Display Fullscreen, Admin Chip + Sign Out */}
           <div className="flex items-center gap-2 sm:gap-gutter-md shrink-0">
             <div className="hidden md:flex items-center gap-gutter-xs">
-              <div
-                className={`relative inline-flex items-center gap-gutter-xs px-3 py-1.5 rounded-full border text-on-surface cursor-pointer focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 transition-colors duration-state-change ${
-                  selectedDate !== todayKey
-                    ? 'bg-primary-container/50 border-primary text-on-primary-container'
-                    : 'bg-surface border-outline hover:border-outline-strong'
-                }`}
-              >
-                <span
-                  className="material-symbols-outlined text-[18px] text-on-surface-variant pointer-events-none"
-                  aria-hidden="true"
-                >
-                  calendar_today
-                </span>
-                <span className="font-label text-label-md whitespace-nowrap pointer-events-none">
-                  {formatShortDate(selectedDate)}
-                </span>
-                <span
-                  className="material-symbols-outlined text-[16px] text-on-surface-variant pointer-events-none"
-                  aria-hidden="true"
-                >
-                  expand_more
-                </span>
-                <input
-                  type="date"
-                  aria-label="Filter log by date"
-                  value={selectedDate}
-                  onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
-                  onClick={(e) => {
-                    try {
-                      e.currentTarget.showPicker?.();
-                    } catch {
-                      // Fallback to native browser date input interaction
-                    }
-                  }}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
-                />
-              </div>
+              <CalendarDatePicker
+                value={selectedDate}
+                onChange={setSelectedDate}
+                ariaLabel="Filter log by date"
+                schedule={schedule}
+                quickActions="admin"
+                align="right"
+                renderTrigger={({ ref, onClick, isOpen }) => (
+                  <button
+                    ref={ref}
+                    type="button"
+                    aria-haspopup="dialog"
+                    aria-expanded={isOpen}
+                    aria-label="Filter log by date"
+                    onClick={onClick}
+                    className={`inline-flex items-center gap-gutter-xs px-3 py-1.5 rounded-full border text-on-surface cursor-pointer focus-visible:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 transition-colors duration-state-change ${
+                      selectedDate !== todayKey
+                        ? 'bg-primary-container/50 border-primary text-on-primary-container'
+                        : 'bg-surface border-outline hover:border-outline-strong'
+                    }`}
+                  >
+                    <span
+                      className="material-symbols-outlined text-[18px] text-on-surface-variant"
+                      aria-hidden="true"
+                    >
+                      calendar_today
+                    </span>
+                    <span className="font-label text-label-md whitespace-nowrap">
+                      {formatShortDate(selectedDate)}
+                    </span>
+                    <span
+                      className="material-symbols-outlined text-[16px] text-on-surface-variant"
+                      aria-hidden="true"
+                    >
+                      expand_more
+                    </span>
+                  </button>
+                )}
+              />
 
               {selectedDate !== todayKey && (
                 <button
@@ -965,31 +971,34 @@ export function AdminDashboardPage() {
                 <h2 id="attendance-log-heading" className="font-title text-title-lg text-on-surface">
                   Attendance Log · {formatShortDate(selectedDate)}
                 </h2>
-                <div className="md:hidden relative inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface border border-outline hover:border-outline-strong text-on-surface focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 cursor-pointer">
-                  <span
-                    className="material-symbols-outlined text-[16px] text-on-surface-variant pointer-events-none"
-                    aria-hidden="true"
-                  >
-                    calendar_today
-                  </span>
-                  <span className="font-label text-label-sm whitespace-nowrap pointer-events-none">
-                    Choose Date
-                  </span>
-                  <input
-                    type="date"
-                    aria-label="Select attendance log date"
-                    value={selectedDate}
-                    onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
-                    onClick={(e) => {
-                      try {
-                        e.currentTarget.showPicker?.();
-                      } catch {
-                        // Fallback to native browser date input interaction
-                      }
-                    }}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
-                  />
-                </div>
+                <CalendarDatePicker
+                  value={selectedDate}
+                  onChange={setSelectedDate}
+                  ariaLabel="Select attendance log date"
+                  schedule={schedule}
+                  quickActions="admin"
+                  renderTrigger={({ ref, onClick, isOpen }) => (
+                    <button
+                      ref={ref}
+                      type="button"
+                      aria-haspopup="dialog"
+                      aria-expanded={isOpen}
+                      aria-label="Select attendance log date"
+                      onClick={onClick}
+                      className="md:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface border border-outline hover:border-outline-strong text-on-surface focus-visible:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 cursor-pointer"
+                    >
+                      <span
+                        className="material-symbols-outlined text-[16px] text-on-surface-variant"
+                        aria-hidden="true"
+                      >
+                        calendar_today
+                      </span>
+                      <span className="font-label text-label-sm whitespace-nowrap">
+                        Choose Date
+                      </span>
+                    </button>
+                  )}
+                />
                 {selectedDate !== todayKey && (
                   <button
                     type="button"
@@ -1096,6 +1105,18 @@ export function AdminDashboardPage() {
                 </span>
                 <span>{syncingSheets ? 'Syncing Sheets...' : 'Sync Sheets'}</span>
               </button>
+
+              <a
+                href={GOOGLE_SHEET_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface text-on-primary-container border border-outline hover:border-outline-strong hover:bg-surface-hover font-label text-label-md whitespace-nowrap transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  open_in_new
+                </span>
+                <span>Open Sheet</span>
+              </a>
 
               <button
                 type="button"
