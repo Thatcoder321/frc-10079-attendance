@@ -719,7 +719,7 @@ export function CheckInPage() {
                       check_circle
                     </span>
                     <span className="font-label text-label-md">
-                      PIN is correct — tap Check In or Check Out above.
+                      PIN is correct, tap Check In or Check Out above.
                     </span>
                   </div>
                 ) : pinStatus === 'invalid' ? (
