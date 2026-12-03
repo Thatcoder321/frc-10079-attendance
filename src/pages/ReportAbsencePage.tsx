@@ -537,7 +537,7 @@ export function ReportAbsencePage() {
             </footer>
           </form>
         </article>
-
+ 
         {/* Compact Card: Your Upcoming Absences (Strictly scoped to selected roster member) */}
         <article className="bg-surface border border-outline rounded-lg p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-md">
           <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
