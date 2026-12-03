@@ -1,8 +1,5 @@
 import {
-  useCallback,
-  useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
   type RefObject,
@@ -16,6 +13,7 @@ import {
   normalizeMeetingDays,
   shiftDateKey,
 } from '../lib/dateUtils';
+import { useAnchoredDialog } from '../lib/useAnchoredDialog';
 import type { MeetingSchedule } from '../types/attendance';
 
 interface CalendarDatePickerProps {
@@ -76,94 +74,17 @@ export function CalendarDatePicker({
   className = '',
   renderTrigger,
 }: CalendarDatePickerProps) {
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const dialogRef = useRef<HTMLDialogElement>(null);
-
-  const [isOpen, setIsOpen] = useState(false);
   const [viewState, setViewState] = useState(() => parseYearMonth(value));
-  const [anchorPos, setAnchorPos] = useState<{ top: number; left: number } | null>(null);
 
-  const computeAnchorPosition = useCallback(() => {
-    const trigger = triggerRef.current;
-    if (!trigger || window.innerWidth < 640) {
-      setAnchorPos(null);
-      return;
-    }
-
-    const rect = trigger.getBoundingClientRect();
-    const margin = 12;
-    const rawLeft = align === 'right' ? rect.right - POPOVER_WIDTH : rect.left;
-    const left = Math.max(
-      margin,
-      Math.min(rawLeft, window.innerWidth - POPOVER_WIDTH - margin)
-    );
-
-    const spaceBelow = window.innerHeight - rect.bottom - margin;
-    const spaceAbove = rect.top - margin;
-    let top: number;
-    if (spaceBelow >= POPOVER_MAX_HEIGHT || spaceBelow >= spaceAbove) {
-      top = Math.min(rect.bottom + 8, window.innerHeight - POPOVER_MAX_HEIGHT - margin);
-    } else {
-      top = Math.max(margin, rect.top - POPOVER_MAX_HEIGHT - 8);
-    }
-    top = Math.max(margin, top);
-
-    setAnchorPos({ top, left });
-  }, [align]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    if (isOpen) {
-      setViewState(parseYearMonth(value));
-      computeAnchorPosition();
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [computeAnchorPosition, isOpen, value]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const onResize = () => computeAnchorPosition();
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [computeAnchorPosition, isOpen]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    const handleClose = () => {
-      dialog.returnValue = '';
-      setIsOpen(false);
-    };
-
-    // Safari backdrop-click fallback
-    let pressedOutside = false;
-    const isOutside = (e: PointerEvent) => {
-      const r = dialog.getBoundingClientRect();
-      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-    };
-    const onPointerDown = (e: PointerEvent) => {
-      pressedOutside = isOutside(e);
-    };
-    const onPointerUp = (e: PointerEvent) => {
-      if (pressedOutside && isOutside(e)) dialog.close();
-    };
-
-    dialog.addEventListener('close', handleClose);
-    dialog.addEventListener('pointerdown', onPointerDown);
-    dialog.addEventListener('pointerup', onPointerUp);
-    return () => {
-      dialog.removeEventListener('close', handleClose);
-      dialog.removeEventListener('pointerdown', onPointerDown);
-      dialog.removeEventListener('pointerup', onPointerUp);
-    };
-  }, []);
+  const { triggerRef, dialogRef, isOpen, openDialog, closeDialog, anchorStyle } =
+    useAnchoredDialog({
+      popoverWidth: POPOVER_WIDTH,
+      popoverMaxHeight: POPOVER_MAX_HEIGHT,
+      align,
+      onOpen: () => {
+        setViewState(parseYearMonth(value));
+      },
+    });
 
   const todayKey = getLocalDateKey();
   const meetingDaysSet = useMemo(
@@ -234,7 +155,7 @@ export function CalendarDatePicker({
 
   const selectDate = (dateKey: string) => {
     onChange(dateKey);
-    dialogRef.current?.close();
+    closeDialog();
   };
 
   const yesterdayKey = shiftDateKey(todayKey, -1);
@@ -248,17 +169,7 @@ export function CalendarDatePicker({
     <dialog
       ref={dialogRef}
       aria-label={ariaLabel}
-      style={
-        anchorPos
-          ? {
-              margin: 0,
-              top: `${anchorPos.top}px`,
-              left: `${anchorPos.left}px`,
-              bottom: 'auto',
-              right: 'auto',
-            }
-          : undefined
-      }
+      style={anchorStyle}
       className="calendar-popover-dialog m-auto w-[min(94vw,336px)] sm:w-[320px] rounded-lg bg-surface text-on-surface border border-outline shadow-xl p-0 overflow-hidden"
     >
       <div className="flex flex-col">
@@ -401,7 +312,7 @@ export function CalendarDatePicker({
 
           <button
             type="button"
-            onClick={() => dialogRef.current?.close()}
+            onClick={closeDialog}
             className="px-2.5 py-1 rounded-full text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change"
           >
             Close
@@ -417,7 +328,7 @@ export function CalendarDatePicker({
       {renderTrigger ? (
         renderTrigger({
           ref: triggerRef,
-          onClick: () => setIsOpen(true),
+          onClick: openDialog,
           formattedDate,
           isOpen,
         })
@@ -429,7 +340,7 @@ export function CalendarDatePicker({
           aria-haspopup="dialog"
           aria-expanded={isOpen}
           aria-label={ariaLabel}
-          onClick={() => setIsOpen(true)}
+          onClick={openDialog}
           className={`w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-left flex items-center justify-between gap-gutter-sm focus-visible:outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 transition-colors duration-state-change ${className}`}
         >
           <span className="font-mono text-mono-md tabular-nums text-on-surface truncate">

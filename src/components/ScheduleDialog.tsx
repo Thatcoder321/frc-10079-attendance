@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { TimePicker } from './TimePicker';
 import { saveSchedule } from '../lib/attendanceService';
 import {
   DEFAULT_MEETING_SCHEDULE,
@@ -210,47 +211,51 @@ export function ScheduleDialog({
 
           {/* Time Inputs */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
-            <label className="flex flex-col gap-gutter-xs">
-              <span className="font-label text-label-sm text-on-surface">Check-In Opens</span>
-              <input
-                type="time"
-                required
+            <div className="flex flex-col gap-gutter-xs">
+              <label htmlFor="schedule-start-time" className="font-label text-label-sm text-on-surface">
+                Check-In Opens
+              </label>
+              <TimePicker
+                id="schedule-start-time"
+                ariaLabel="Check-In Opens"
                 value={startTime}
-                onChange={(e) => {
-                  setStartTime(e.target.value);
+                onChange={(val) => {
+                  setStartTime(val);
                   setError('');
                 }}
-                className="w-full px-3 py-2.5 rounded bg-surface border border-outline hover:border-outline-strong font-mono text-mono-md text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
               />
-            </label>
+            </div>
 
-            <label className="flex flex-col gap-gutter-xs">
-              <span className="font-label text-label-sm text-on-surface">Meeting Ends (Cap)</span>
-              <input
-                type="time"
-                required
+            <div className="flex flex-col gap-gutter-xs">
+              <label htmlFor="schedule-end-time" className="font-label text-label-sm text-on-surface">
+                Meeting Ends (Cap)
+              </label>
+              <TimePicker
+                id="schedule-end-time"
+                ariaLabel="Meeting Ends (Cap)"
                 value={endTime}
-                onChange={(e) => {
-                  setEndTime(e.target.value);
+                onChange={(val) => {
+                  setEndTime(val);
                   setError('');
                 }}
-                className="w-full px-3 py-2.5 rounded bg-surface border border-outline hover:border-outline-strong font-mono text-mono-md text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
               />
-            </label>
+            </div>
 
-            <label className="flex flex-col gap-gutter-xs">
-              <span className="font-label text-label-sm text-on-surface">Auto Force Sign-Out</span>
-              <input
-                type="time"
-                required
+            <div className="flex flex-col gap-gutter-xs">
+              <label htmlFor="schedule-force-time" className="font-label text-label-sm text-on-surface">
+                Auto Force Sign-Out
+              </label>
+              <TimePicker
+                id="schedule-force-time"
+                ariaLabel="Auto Force Sign-Out"
                 value={forceSignOutTime}
-                onChange={(e) => {
-                  setForceSignOutTime(e.target.value);
+                align="right"
+                onChange={(val) => {
+                  setForceSignOutTime(val);
                   setError('');
                 }}
-                className="w-full px-3 py-2.5 rounded bg-surface border border-outline hover:border-outline-strong font-mono text-mono-md text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
               />
-            </label>
+            </div>
           </div>
 
           {/* All-Day Override Checkbox */}

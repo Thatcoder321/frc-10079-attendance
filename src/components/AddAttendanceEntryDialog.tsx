@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CalendarDatePicker } from './CalendarDatePicker';
+import { TimePicker } from './TimePicker';
 import { adminAddAttendanceEntry } from '../lib/attendanceService';
 import {
   dateKeyAndTimeToMs,
@@ -349,38 +350,39 @@ export function AddAttendanceEntryDialog({
 
           {/* Time In / Time Out */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
-            <label className="flex flex-col gap-gutter-xs">
-              <span className="font-label text-label-sm text-on-surface">
+            <div className="flex flex-col gap-gutter-xs">
+              <label htmlFor="add-time-in" className="font-label text-label-sm text-on-surface">
                 Time In (Entered Building)
-              </span>
-              <input
-                type="time"
-                required
+              </label>
+              <TimePicker
+                id="add-time-in"
+                ariaLabel="Time In (Entered Building)"
                 value={enteredTime}
-                onChange={(e) => {
-                  setEnteredTime(e.target.value);
+                defaultPickerTime={schedule.startTime}
+                onChange={(val) => {
+                  setEnteredTime(val);
                   setError('');
                 }}
-                className="w-full px-3 py-2.5 rounded bg-surface border border-outline hover:border-outline-strong font-mono text-mono-md text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
               />
-            </label>
+            </div>
 
             <div className="flex flex-col gap-gutter-xs">
-              <label className="flex flex-col gap-gutter-xs">
-                <span className="font-label text-label-sm text-on-surface">
-                  Time Out (Left Building)
-                </span>
-                <input
-                  type="time"
-                  required={isPastForceSignOut}
-                  value={leftTime}
-                  onChange={(e) => {
-                    setLeftTime(e.target.value);
-                    setError('');
-                  }}
-                  className="w-full px-3 py-2.5 rounded bg-surface border border-outline hover:border-outline-strong font-mono text-mono-md text-on-surface focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
-                />
+              <label htmlFor="add-time-out" className="font-label text-label-sm text-on-surface">
+                Time Out (Left Building)
               </label>
+              <TimePicker
+                id="add-time-out"
+                ariaLabel="Time Out (Left Building)"
+                value={leftTime}
+                defaultPickerTime={schedule.endTime}
+                placeholder={isPastForceSignOut ? 'Select time' : 'Still in building'}
+                allowClear={!isPastForceSignOut}
+                align="right"
+                onChange={(val) => {
+                  setLeftTime(val);
+                  setError('');
+                }}
+              />
               {!isPastForceSignOut && leftTime && (
                 <button
                   type="button"
