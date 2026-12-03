@@ -10,6 +10,7 @@ interface RosterPickerDialogProps {
   onSelectMember: (member: TeamMember) => void;
   onChooseManual?: () => void;
   allowManual?: boolean;
+  title?: string;
   getStatus?: (member: TeamMember) => { status: AttendanceStatus; forceSignedOut?: boolean };
 }
 
@@ -21,6 +22,7 @@ export function RosterPickerDialog({
   onSelectMember,
   onChooseManual,
   allowManual = true,
+  title = 'Pick Your Name',
   getStatus,
 }: RosterPickerDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -93,7 +95,7 @@ export function RosterPickerDialog({
         <header className="px-gutter-lg py-gutter-md border-b border-outline flex items-center justify-between gap-gutter-md shrink-0">
           <div>
             <h2 id="roster-picker-title" className="font-title text-title-lg text-on-surface">
-              Pick Your Name
+              {title}
             </h2>
             <p className="font-body text-body-sm text-on-surface-variant">
               {members.length} {members.length === 1 ? 'member' : 'members'} on roster

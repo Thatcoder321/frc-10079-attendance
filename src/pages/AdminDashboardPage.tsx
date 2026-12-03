@@ -10,6 +10,7 @@ import { CalendarDatePicker } from '../components/CalendarDatePicker';
 import { EditAttendanceTimeDialog } from '../components/EditAttendanceTimeDialog';
 import { EmailSettingsDialog } from '../components/EmailSettingsDialog';
 import { ImportPastAttendanceDialog } from '../components/ImportPastAttendanceDialog';
+import { MemberSummarySection } from '../components/MemberSummarySection';
 import { RosterDialog } from '../components/RosterDialog';
 import { ScheduleDialog } from '../components/ScheduleDialog';
 import { StatusBadge } from '../components/StatusBadge';
@@ -131,6 +132,7 @@ export function AdminDashboardPage() {
   const [deviceLockBanner, setDeviceLockBanner] = useState<string | null>(null);
   const [editingRecord, setEditingRecord] = useState<AttendanceRecord | null>(null);
   const [addEntryOpen, setAddEntryOpen] = useState(false);
+  const [summaryMember, setSummaryMember] = useState<{ key: string; name: string } | null>(null);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [countdown, setCountdown] = useState(() => getTimeUntilMidnight());
@@ -210,6 +212,12 @@ export function AdminDashboardPage() {
   useEffect(() => {
     return subscribeLockedDeviceMember(setLockedDeviceMember);
   }, []);
+
+  useEffect(() => {
+    if (!summaryMember && members.length > 0) {
+      setSummaryMember({ key: members[0].id, name: members[0].name });
+    }
+  }, [members, summaryMember]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -442,6 +450,11 @@ export function AdminDashboardPage() {
     const previousName = lockedDeviceMember.memberName;
     clearLockedDeviceMember();
     setDeviceLockBanner(`Device name lock cleared (was ${previousName}).`);
+  };
+
+  const jumpToMemberSummary = (memberKey: string, memberName: string) => {
+    setSummaryMember({ key: memberKey, name: memberName });
+    document.getElementById('member-summary-section')?.scrollIntoView({ behavior: 'smooth' });
   };
 
   if (loading || (!admin && !unlockSession)) {
@@ -1206,9 +1219,14 @@ export function AdminDashboardPage() {
                       className="hover:bg-surface-canvas transition-colors duration-state-change"
                     >
                       <td className="py-3.5 px-gutter-md sm:px-gutter-lg">
-                        <span className="font-body text-body-md text-on-surface font-medium">
+                        <button
+                          type="button"
+                          onClick={() => jumpToMemberSummary(row.memberKey, row.memberName)}
+                          title="View member summary & attendance history"
+                          className="font-body text-body-md text-on-surface font-medium hover:text-on-primary-container hover:underline underline-offset-4 text-left"
+                        >
                           {row.memberName}
-                        </span>
+                        </button>
                       </td>
                       <td className="py-3.5 px-gutter-md">
                         <StatusBadge
@@ -1312,6 +1330,23 @@ export function AdminDashboardPage() {
           </div>
         </section>
 
+        {/* Individual Member Summary Card */}
+        <MemberSummarySection
+          members={members}
+          absences={absences}
+          schedule={schedule}
+          todayKey={todayKey}
+          nowMs={nowMs}
+          selectedMemberKey={summaryMember?.key ?? ''}
+          selectedMemberFallbackName={summaryMember?.name}
+          onSelectMember={(key, name) => setSummaryMember({ key, name })}
+          onJumpToDate={(dateKey) => {
+            setSelectedDate(dateKey);
+            document.getElementById('attendance-log-heading')?.scrollIntoView({ behavior: 'smooth' });
+          }}
+          onEditRecord={(record) => setEditingRecord(record)}
+        />
+
         {/* Full-Width Upcoming Reported Absences Card */}
         <section
           id="upcoming-absences-section"
@@ -1409,9 +1444,14 @@ export function AdminDashboardPage() {
                         </div>
                       </td>
                       <td className="py-3.5 px-gutter-md">
-                        <span className="font-body text-body-md text-on-surface font-medium">
+                        <button
+                          type="button"
+                          onClick={() => jumpToMemberSummary(item.memberKey, item.memberName)}
+                          title="View member summary & absence history"
+                          className="font-body text-body-md text-on-surface font-medium hover:text-on-primary-container hover:underline underline-offset-4 text-left"
+                        >
                           {item.memberName}
-                        </span>
+                        </button>
                       </td>
                       <td className="py-3.5 px-gutter-md">
                         <span className="font-body text-body-sm text-on-surface-variant">

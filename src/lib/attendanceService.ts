@@ -895,6 +895,39 @@ export function subscribeAttendanceForDate(
   });
 }
 
+export function subscribeAttendanceForMember(
+  memberKey: string,
+  cb: (records: AttendanceRecord[]) => void
+): () => void {
+  const cleanKey = memberKey.trim();
+  if (!cleanKey) {
+    cb([]);
+    return () => {};
+  }
+
+  if (!isFirebaseConfigured || !db) {
+    const emit = () => {
+      const list = Object.values(readDemoStore().attendance)
+        .filter((r) => r.memberKey === cleanKey)
+        .sort((a, b) => b.date.localeCompare(a.date));
+      cb(list);
+    };
+    emit();
+    return subscribeDemo(emit);
+  }
+
+  const q = query(collection(db, 'attendance'), where('memberKey', '==', cleanKey));
+  return onSnapshot(q, (snap) => {
+    const list = snap.docs
+      .map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<AttendanceRecord, 'id'>),
+      }))
+      .sort((a, b) => b.date.localeCompare(a.date));
+    cb(list);
+  });
+}
+
 function validateDemoCode(
   store: DemoStore,
   dateKey: string,
