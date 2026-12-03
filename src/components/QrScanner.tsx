@@ -147,7 +147,7 @@ export function QrScanner({ scannedToken, onScan, onReset, onSwitchToPin }: QrSc
             </div>
             <span className="font-label text-label-md text-on-surface">QR Code Scanned</span>
             <span className="font-mono text-mono-sm text-on-surface-variant">
-              Ready to Check In / Out
+              Ready to Check In
             </span>
           </div>
         ) : status === 'scanning' ? (

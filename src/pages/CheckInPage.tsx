@@ -7,7 +7,6 @@ import { TopNav } from '../components/TopNav';
 import {
   autoForceSignOutExpired,
   extractQrToken,
-  getCachedVerification,
   normalizeAttendanceRecord,
   submitCheckIn,
   submitCheckOut,
@@ -73,7 +72,7 @@ export function CheckInPage() {
         setScannedToken(token);
         setFeedback({
           type: 'success',
-          message: 'Check-in QR code detected. Select your name and tap Check In or Check Out.',
+          message: 'Check-in QR code detected. Select your name and tap Check In.',
         });
       }
       params.delete('qr');
@@ -318,19 +317,11 @@ export function CheckInPage() {
       return;
     }
 
-    const activeCode = getActiveCode();
-    const cached = getCachedVerification(todayKey);
-
-    if (!activeCode && !cached) {
+    if (lockedMember && activeMember.key !== lockedMember.memberId) {
       setFeedback({
         type: 'error',
-        message: 'Scan today’s QR code or enter today’s 6-digit daily PIN to check out.',
+        message: `This device is locked to ${lockedMember.memberName}. Ask an admin to reset this device if you need to switch names.`,
       });
-      return;
-    }
-
-    if (verifyMode === 'pin' && activeCode && activeCode.length !== 6 && !cached) {
-      setFeedback({ type: 'error', message: 'Enter all 6 digits of today’s daily PIN.' });
       return;
     }
 
@@ -340,8 +331,6 @@ export function CheckInPage() {
         dateKey: todayKey,
         memberName: activeMember.name,
         subteam: '',
-        method: verifyMode === 'qr' ? 'QR' : 'PIN',
-        code: activeCode,
         schedule,
       });
       setFeedback({
@@ -349,14 +338,9 @@ export function CheckInPage() {
         message: `${updated.memberName} checked out at ${formatTime(updated.leftAt)}.`,
       });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Unable to complete check-out.';
-      if (verifyMode === 'pin' && message.toLowerCase().includes('pin')) {
-        verifiedPinCacheRef.current = null;
-        setPinStatus('invalid');
-      }
       setFeedback({
         type: 'error',
-        message,
+        message: err instanceof Error ? err.message : 'Unable to complete check-out.',
       });
     } finally {
       setSubmitting(false);
@@ -628,7 +612,9 @@ export function CheckInPage() {
               </span>
             </div>
             <p className="font-body text-body-sm text-on-surface-variant">
-              Required for check-in to confirm in-person attendance (cannot be done from home).
+              {currentStatus === 'in'
+                ? 'You’re already checked in — no PIN or QR code is needed to check out above.'
+                : 'Required for check-in to confirm in-person attendance (cannot be done from home).'}
             </p>
           </header>
 
@@ -694,7 +680,7 @@ export function CheckInPage() {
                     setScannedToken(token);
                     setFeedback({
                       type: 'success',
-                      message: 'QR code scanned. Tap Check In or Check Out above to record your time.',
+                      message: 'QR code scanned. Tap Check In above to record your attendance.',
                     });
                   }}
                   onReset={() => setScannedToken('')}
@@ -719,7 +705,7 @@ export function CheckInPage() {
                       check_circle
                     </span>
                     <span className="font-label text-label-md">
-                      PIN is correct, tap Check In or Check Out above.
+                      PIN is correct — tap Check In above.
                     </span>
                   </div>
                 ) : pinStatus === 'invalid' ? (

@@ -1072,8 +1072,6 @@ export async function submitCheckOut(input: {
   dateKey: string;
   memberName: string;
   subteam: string;
-  method?: 'QR' | 'PIN';
-  code?: string;
   schedule?: MeetingSchedule;
 }): Promise<AttendanceRecord> {
   const schedule = input.schedule ?? DEFAULT_MEETING_SCHEDULE;
@@ -1098,14 +1096,6 @@ export async function submitCheckOut(input: {
   const cleanName = input.memberName.trim();
   if (!cleanName) throw new Error('Please select or enter your name.');
 
-  const cached = getCachedVerification(input.dateKey);
-  const method = input.code?.trim() ? input.method || 'PIN' : cached?.method;
-  const code = input.code?.trim() || cached?.code;
-
-  if (!method || !code) {
-    throw new Error('Scan today’s QR code or enter the 6-digit daily PIN to confirm check-out.');
-  }
-
   const memberKey = slugifyMemberKey(cleanName);
   const docId = `${input.dateKey}_${memberKey}`;
   const now = Date.now();
@@ -1114,66 +1104,49 @@ export async function submitCheckOut(input: {
 
   if (!isFirebaseConfigured || !db) {
     const store = readDemoStore();
-    validateDemoCode(store, input.dateKey, method, code);
-
     const existing = store.attendance[docId];
+    if (!existing || existing.status !== 'in') {
+      throw new Error('You need to check in first before checking out.');
+    }
+
     const record: AttendanceRecord = {
-      id: docId,
-      date: input.dateKey,
-      memberKey,
-      memberName: cleanName,
-      subteam: input.subteam || existing?.subteam || 'Member',
+      ...existing,
       status: 'left',
-      enteredAt: existing?.enteredAt ?? leftAt,
       leftAt,
-      method,
       forceSignedOut: false,
       updatedAt: now,
     };
     store.attendance[docId] = record;
     writeDemoStore(store);
-    cacheVerification({ date: input.dateKey, method, code });
     return record;
   }
 
   const existingSnap = await getDoc(doc(db, 'attendance', docId));
-  const existingData = existingSnap.exists() ? (existingSnap.data() as AttendanceRecord) : null;
-  const proofId = `${input.dateKey}_${memberKey}_${now}_${generateQrToken().slice(0, 8)}`;
+  const existingData = existingSnap.exists()
+    ? (existingSnap.data() as AttendanceRecord & { proofId?: string })
+    : null;
 
-  const recordData: Omit<AttendanceRecord, 'id'> & { proofId: string } = {
-    date: input.dateKey,
-    memberKey,
-    memberName: cleanName,
-    subteam: input.subteam || existingData?.subteam || 'Member',
-    status: 'left',
-    enteredAt: existingData?.enteredAt ?? leftAt,
-    leftAt,
-    method: existingData?.method ?? method,
-    forceSignedOut: false,
-    updatedAt: now,
-    proofId,
-  };
-
-  try {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'checkInProofs', proofId), {
-      date: input.dateKey,
-      memberKey,
-      method,
-      code,
-      createdAt: now,
-    });
-    batch.set(doc(db, 'attendance', docId), recordData);
-    await batch.commit();
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : '';
-    if (message.includes('permission-denied') || message.includes('Missing or insufficient permissions')) {
-      throw new Error('Invalid QR code or 6-digit PIN for today’s meeting.');
-    }
-    throw err;
+  if (!existingData || existingData.status !== 'in') {
+    throw new Error('You need to check in first before checking out.');
   }
 
-  cacheVerification({ date: input.dateKey, method, code });
+  const recordData: Omit<AttendanceRecord, 'id'> & { proofId?: string } = {
+    date: existingData.date || input.dateKey,
+    memberKey: existingData.memberKey || memberKey,
+    memberName: existingData.memberName || cleanName,
+    subteam: existingData.subteam || input.subteam || 'Member',
+    status: 'left',
+    enteredAt: existingData.enteredAt ?? leftAt,
+    leftAt,
+    method: existingData.method ?? 'PIN',
+    forceSignedOut: false,
+    updatedAt: now,
+    ...(typeof existingData.proofId === 'string' && existingData.proofId
+      ? { proofId: existingData.proofId }
+      : {}),
+  };
+
+  await setDoc(doc(db, 'attendance', docId), recordData);
   triggerSheetsSyncInBackground();
   return { id: docId, ...recordData };
 }
