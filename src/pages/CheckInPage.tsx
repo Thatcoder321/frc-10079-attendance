@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { PinInput } from '../components/PinInput';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { PinInput, type PinValidationStatus } from '../components/PinInput';
 import { QrScanner } from '../components/QrScanner';
 import { RosterPickerDialog } from '../components/RosterPickerDialog';
 import { StatusBadge } from '../components/StatusBadge';
@@ -14,6 +14,7 @@ import {
   subscribeAbsencesForMember,
   subscribeAttendanceForDate,
   subscribeMembers,
+  verifyDailyPin,
 } from '../lib/attendanceService';
 import { useSchedule } from '../context/ScheduleContext';
 import {
@@ -52,6 +53,9 @@ export function CheckInPage() {
   const [verifyMode, setVerifyMode] = useState<'qr' | 'pin'>('qr');
   const [scannedToken, setScannedToken] = useState('');
   const [pinCode, setPinCode] = useState('');
+  const [pinStatus, setPinStatus] = useState<PinValidationStatus>('idle');
+  const [pinCheckError, setPinCheckError] = useState('');
+  const verifiedPinCacheRef = useRef<{ dateKey: string; pin: string; status: PinValidationStatus } | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -124,6 +128,47 @@ export function CheckInPage() {
     }, 15000);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    const clean = pinCode.replace(/\D/g, '').slice(0, 6);
+    setPinCheckError('');
+
+    if (clean.length < 6) {
+      setPinStatus('idle');
+      return;
+    }
+
+    const cachedResult = verifiedPinCacheRef.current;
+    if (
+      cachedResult &&
+      cachedResult.dateKey === todayKey &&
+      cachedResult.pin === clean &&
+      cachedResult.status === 'valid'
+    ) {
+      setPinStatus('valid');
+      return;
+    }
+
+    let cancelled = false;
+    setPinStatus('checking');
+
+    verifyDailyPin(todayKey, clean, effectiveMemberId || 'pin-check')
+      .then((isValid) => {
+        if (cancelled) return;
+        const nextStatus: PinValidationStatus = isValid ? 'valid' : 'invalid';
+        verifiedPinCacheRef.current = { dateKey: todayKey, pin: clean, status: nextStatus };
+        setPinStatus(nextStatus);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setPinStatus('idle');
+        setPinCheckError('Unable to verify PIN right now — check your connection.');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveMemberId, pinCode, todayKey]);
 
   // Automatically persist force sign-outs in Local Demo Mode
   useEffect(() => {
@@ -252,9 +297,14 @@ export function CheckInPage() {
         message: `${updated.memberName} checked in at ${formatTime(updated.enteredAt)}.`,
       });
     } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Unable to complete check-in.';
+      if (verifyMode === 'pin' && message.toLowerCase().includes('pin')) {
+        verifiedPinCacheRef.current = null;
+        setPinStatus('invalid');
+      }
       setFeedback({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Unable to complete check-in.',
+        message,
       });
     } finally {
       setSubmitting(false);
@@ -299,9 +349,14 @@ export function CheckInPage() {
         message: `${updated.memberName} checked out at ${formatTime(updated.leftAt)}.`,
       });
     } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Unable to complete check-out.';
+      if (verifyMode === 'pin' && message.toLowerCase().includes('pin')) {
+        verifiedPinCacheRef.current = null;
+        setPinStatus('invalid');
+      }
       setFeedback({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Unable to complete check-out.',
+        message,
       });
     } finally {
       setSubmitting(false);
@@ -653,10 +708,45 @@ export function CheckInPage() {
                 aria-labelledby="verify-tab-pin"
                 className="flex flex-col items-center justify-center gap-gutter-md py-gutter-md"
               >
-                <PinInput value={pinCode} onChange={setPinCode} />
-                <p className="font-body text-body-sm text-on-surface-variant text-center">
-                  No phone? Enter today’s 6-digit daily PIN.
-                </p>
+                <PinInput value={pinCode} onChange={setPinCode} status={pinStatus} />
+
+                {pinStatus === 'valid' ? (
+                  <div
+                    role="status"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800"
+                  >
+                    <span className="material-symbols-outlined text-[18px] text-emerald-600 shrink-0" aria-hidden="true">
+                      check_circle
+                    </span>
+                    <span className="font-label text-label-md">
+                      PIN is correct — tap Check In or Check Out above.
+                    </span>
+                  </div>
+                ) : pinStatus === 'invalid' ? (
+                  <div
+                    role="alert"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-50 border border-rose-200 text-rose-800"
+                  >
+                    <span className="material-symbols-outlined text-[18px] text-rose-600 shrink-0" aria-hidden="true">
+                      cancel
+                    </span>
+                    <span className="font-label text-label-md">
+                      Incorrect 6-digit PIN for today. Check the entrance display.
+                    </span>
+                  </div>
+                ) : pinStatus === 'checking' ? (
+                  <p role="status" className="font-body text-body-sm text-on-surface-variant text-center">
+                    Checking PIN...
+                  </p>
+                ) : pinCheckError ? (
+                  <p role="alert" className="font-body text-body-sm text-on-surface text-center">
+                    {pinCheckError}
+                  </p>
+                ) : (
+                  <p className="font-body text-body-sm text-on-surface-variant text-center">
+                    No phone? Enter today’s 6-digit daily PIN.
+                  </p>
+                )}
               </div>
             )}
           </div>

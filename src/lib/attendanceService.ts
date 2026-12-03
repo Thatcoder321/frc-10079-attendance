@@ -917,6 +917,50 @@ function validateDemoCode(
   }
 }
 
+export async function verifyDailyPin(
+  dateKey: string,
+  pin: string,
+  memberKey: string = 'pin-check'
+): Promise<boolean> {
+  const cleanPin = pin.replace(/\D/g, '').slice(0, 6);
+  if (cleanPin.length !== 6) return false;
+
+  const cached = getCachedVerification(dateKey);
+  if (cached && cached.method === 'PIN' && cached.code === cleanPin) {
+    return true;
+  }
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    const daily = store.dailyCodes[dateKey];
+    return Boolean(daily && cleanPin === daily.pin);
+  }
+
+  const now = Date.now();
+  const safeMemberKey = memberKey.trim() || 'pin-check';
+  const proofId = `${dateKey}_${safeMemberKey}_pincheck_${now}_${generateQrToken().slice(0, 8)}`;
+
+  try {
+    await setDoc(doc(db, 'checkInProofs', proofId), {
+      date: dateKey,
+      memberKey: safeMemberKey,
+      method: 'PIN',
+      code: cleanPin,
+      createdAt: now,
+    });
+    return true;
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : '';
+    if (
+      message.includes('permission-denied') ||
+      message.includes('Missing or insufficient permissions')
+    ) {
+      return false;
+    }
+    throw err;
+  }
+}
+
 export interface CheckActionInput {
   dateKey: string;
   memberName: string;
