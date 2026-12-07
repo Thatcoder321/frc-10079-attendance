@@ -105,7 +105,7 @@ export function TopNav() {
       {!isFirebaseConfigured && (
         <div className="bg-primary-container border-b border-outline px-gutter-md py-1.5 text-center">
           <p className="font-body text-body-sm text-on-primary-container">
-            Local Demo Mode active — add Firebase keys in{' '}
+            Local Demo Mode active. Add Firebase keys in{' '}
             <code className="font-mono text-mono-sm">.env</code> to enable live team sync &amp;
             registered admin accounts.
           </p>

@@ -358,16 +358,16 @@ export function ReportAbsencePage() {
             | null;
           if (response.ok && data?.sent) {
             emailSummarySuffix = data.testMode
-              ? ' — test email sent.'
-              : ' — mentors notified by email.';
+              ? ', test email sent.'
+              : ', mentors notified by email.';
           } else if (response.ok && data?.queuedForDigest) {
-            emailSummarySuffix = ' — included in the meeting’s mentor absence summary email.';
+            emailSummarySuffix = ', included in the meeting’s mentor absence summary email.';
           }
         } catch (notifyErr: unknown) {
           console.warn('[notify-absence] request failed:', notifyErr);
         }
       } else if (emailSettings.mode !== 'individual') {
-        emailSummarySuffix = ' — included in the meeting’s mentor absence summary email.';
+        emailSummarySuffix = ', included in the meeting’s mentor absence summary email.';
       }
 
       setNote('');

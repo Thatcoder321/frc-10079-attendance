@@ -161,7 +161,7 @@ export function CheckInPage() {
       .catch(() => {
         if (cancelled) return;
         setPinStatus('idle');
-        setPinCheckError('Unable to verify PIN right now — check your connection.');
+        setPinCheckError('Unable to verify PIN right now. Check your connection.');
       });
 
     return () => {
@@ -613,7 +613,7 @@ export function CheckInPage() {
             </div>
             <p className="font-body text-body-sm text-on-surface-variant">
               {currentStatus === 'in'
-                ? 'You’re already checked in — no PIN or QR code is needed to check out above.'
+                ? 'You’re already checked in, so no PIN or QR code is needed to check out above.'
                 : 'Required for check-in to confirm in-person attendance (cannot be done from home).'}
             </p>
           </header>
@@ -705,7 +705,7 @@ export function CheckInPage() {
                       check_circle
                     </span>
                     <span className="font-label text-label-md">
-                      PIN is correct — tap Check In above.
+                      PIN is correct, tap Check In above.
                     </span>
                   </div>
                 ) : pinStatus === 'invalid' ? (

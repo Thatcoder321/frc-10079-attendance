@@ -324,7 +324,7 @@ export function AddAttendanceEntryDialog({
 
             {willOverwriteExisting && (
               <p className="font-body text-body-sm text-on-surface-variant">
-                This member already has an entry for this date — saving will overwrite their times.
+                This member already has an entry for this date, so saving will overwrite their times.
               </p>
             )}
           </div>

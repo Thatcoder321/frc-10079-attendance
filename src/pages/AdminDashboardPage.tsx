@@ -1549,7 +1549,7 @@ export function AdminDashboardPage() {
               lock_open
             </span>
             <p className="font-body text-body-sm text-on-surface-variant">
-              <strong className="font-medium text-on-surface">Device Name Lock: Unlocked</strong> — no student name is currently locked to this browser.
+              <strong className="font-medium text-on-surface">Device Name Lock: Unlocked</strong>, no student name is currently locked to this browser.
             </p>
           </section>
         )}

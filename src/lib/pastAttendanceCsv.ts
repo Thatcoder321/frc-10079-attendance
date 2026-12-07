@@ -66,7 +66,7 @@ const NON_ATTENDANCE_VALUES = new Set([
   'n',
   'false',
   '-',
-  '—',
+  '\u2014',
   'n/a',
   'na',
   'excused',

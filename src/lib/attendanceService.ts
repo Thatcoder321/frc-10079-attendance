@@ -1122,7 +1122,7 @@ export async function submitCheckOut(input: {
   }
   if (sessionState === 'ended') {
     throw new Error(
-      `Check-out closed at ${forceLabel} — anyone still signed in was automatically force signed out.`
+      `Check-out closed at ${forceLabel}. Anyone still signed in was automatically force signed out.`
     );
   }
 

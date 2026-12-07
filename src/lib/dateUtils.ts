@@ -335,16 +335,16 @@ export function parseAbsenceClassification(reason: string): {
   cleanReason: string;
 } {
   const trimmed = reason.trim();
-  if (/^unexcused\s*[:\-—]\s*/i.test(trimmed)) {
+  if (/^unexcused\s*[:\-\u2014]\s*/i.test(trimmed)) {
     return {
       classification: 'unexcused',
-      cleanReason: trimmed.replace(/^unexcused\s*[:\-—]\s*/i, '').trim(),
+      cleanReason: trimmed.replace(/^unexcused\s*[:\-\u2014]\s*/i, '').trim(),
     };
   }
-  if (/^excused\s*[:\-—]\s*/i.test(trimmed)) {
+  if (/^excused\s*[:\-\u2014]\s*/i.test(trimmed)) {
     return {
       classification: 'excused',
-      cleanReason: trimmed.replace(/^excused\s*[:\-—]\s*/i, '').trim(),
+      cleanReason: trimmed.replace(/^excused\s*[:\-\u2014]\s*/i, '').trim(),
     };
   }
   return { classification: null, cleanReason: trimmed };

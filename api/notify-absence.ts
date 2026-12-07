@@ -447,14 +447,14 @@ function buildDigestContent(
   const subject = `${prefix}Team 10079 Absences (${targetDate}) · ${countLabel}`;
 
   const textLines = [
-    `${prefix}FRC Team 10079 — Meeting Absence Summary`,
+    `${prefix}FRC Team 10079: Meeting Absence Summary`,
     `Meeting Date: ${readableDate} (${targetDate})`,
     `Total Reported: ${absences.length}`,
     '',
     ...(absences.length > 0
       ? absences.map(
           (item, i) =>
-            `${i + 1}. ${item.memberName} — ${item.reason}${item.note ? ` (${item.note})` : ''}`
+            `${i + 1}. ${item.memberName}: ${item.reason}${item.note ? ` (${item.note})` : ''}`
         )
       : ['No absences reported for this date (sent in Email Test Mode).']),
   ];
