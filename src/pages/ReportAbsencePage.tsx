@@ -35,12 +35,71 @@ import type {
   TeamMember,
 } from '../types/attendance';
 
-const REASON_OPTIONS = [
-  'Illness',
-  'Academics / Exam',
-  'Family',
-  'Transportation',
-  'Other',
+interface ReasonOption {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+const EXCUSED_REASON_OPTIONS: ReasonOption[] = [
+  {
+    value: 'Excused: Illness',
+    label: 'Illness',
+  },
+  {
+    value: 'Excused: Family commitments (pre-arranged family travel or obligations)',
+    label: 'Family commitments',
+    description: 'Pre-arranged family travel or obligations',
+  },
+  {
+    value: 'Excused: Attending team outreach activities',
+    label: 'Attending team outreach activities',
+  },
+  {
+    value: 'Excused: Holiday for sincerely held religious beliefs',
+    label: 'Religious holiday',
+    description: 'Holiday for sincerely held religious beliefs',
+  },
+  {
+    value: 'Excused: Performance required for a grade (e.g., band, choir, orchestra)',
+    label: 'Performance required for a grade',
+    description: 'e.g., band, choir, orchestra',
+  },
+  {
+    value: 'Excused: At coach’s discretion (not explicitly covered above)',
+    label: 'At coach’s discretion',
+    description: 'For excused absences not explicitly covered above',
+  },
+];
+
+const UNEXCUSED_REASON_OPTIONS: ReasonOption[] = [
+  {
+    value: 'Unexcused: Working on homework or other projects in lieu of attending assigned meeting',
+    label: 'Homework or other projects',
+    description: 'Working on homework or other projects in lieu of attending assigned meeting',
+  },
+  {
+    value: 'Unexcused: Other situations not explicitly covered (at coach’s discretion)',
+    label: 'Other situations',
+    description: 'Other situations not explicitly covered, at coach’s discretion',
+  },
+];
+
+const REASON_GROUPS: Array<{
+  title: string;
+  badgeClass: string;
+  options: ReasonOption[];
+}> = [
+  {
+    title: 'Excused',
+    badgeClass: 'bg-primary-container text-on-primary-container',
+    options: EXCUSED_REASON_OPTIONS,
+  },
+  {
+    title: 'Unexcused',
+    badgeClass: 'bg-surface-canvas border border-outline text-on-surface-variant',
+    options: UNEXCUSED_REASON_OPTIONS,
+  },
 ];
 
 export function ReportAbsencePage() {
@@ -72,7 +131,7 @@ export function ReportAbsencePage() {
   const [rosterPickerOpen, setRosterPickerOpen] = useState(false);
 
   const [meetingDate, setMeetingDate] = useState(upcomingMeetingKey);
-  const [reason, setReason] = useState('Academics / Exam');
+  const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
@@ -233,6 +292,14 @@ export function ReportAbsencePage() {
       setFeedback({
         type: 'error',
         message: `Meetings are only held on ${daysLong}. Please select a scheduled meeting day.`,
+      });
+      return;
+    }
+
+    if (!reason) {
+      setFeedback({
+        type: 'error',
+        message: 'Please select a reason for your absence.',
       });
       return;
     }
@@ -469,29 +536,49 @@ export function ReportAbsencePage() {
               </div>
             </div>
 
-            {/* Reason Pill Chips */}
-            <fieldset className="flex flex-col gap-gutter-sm">
+            {/* Reason Options (Excused & Unexcused) */}
+            <fieldset className="flex flex-col gap-gutter-md">
               <legend className="font-label text-label-md text-on-surface mb-gutter-xs">Reason</legend>
-              <div className="flex flex-wrap items-center gap-gutter-sm">
-                {REASON_OPTIONS.map((option) => {
-                  const active = reason === option;
-                  return (
-                    <button
-                      key={option}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setReason(option)}
-                      className={
-                        active
-                          ? 'inline-flex items-center px-gutter-md py-2 rounded-full bg-primary-container text-on-primary-container border border-primary transition-colors duration-state-change'
-                          : 'inline-flex items-center px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong transition-colors duration-state-change'
-                      }
+
+              {REASON_GROUPS.map((group) => (
+                <div key={group.title} className="flex flex-col gap-gutter-xs">
+                  <div className="flex items-center gap-gutter-xs">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full font-label text-label-sm ${group.badgeClass}`}
                     >
-                      <span className="font-label text-label-md">{option}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                      {group.title}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-xs">
+                    {group.options.map((option) => {
+                      const active = reason === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            setReason(option.value);
+                            setFeedback(null);
+                          }}
+                          className={`p-3 rounded-md border text-left flex flex-col gap-0.5 transition-colors duration-state-change ${
+                            active
+                              ? 'bg-primary-container border-primary text-on-primary-container'
+                              : 'bg-surface border-outline hover:border-outline-strong text-on-surface'
+                          }`}
+                        >
+                          <span className="font-label text-label-md">{option.label}</span>
+                          {option.description && (
+                            <span className="font-body text-body-sm opacity-85">
+                              {option.description}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </fieldset>
 
             {/* Optional Note Textarea */}
@@ -648,8 +735,8 @@ export function ReportAbsencePage() {
                 </span>
               </div>
               <div className="flex justify-between gap-gutter-sm">
-                <span className="text-on-surface-variant">Reason</span>
-                <span className="font-medium text-on-surface">{reason}</span>
+                <span className="text-on-surface-variant shrink-0">Reason</span>
+                <span className="font-medium text-on-surface text-right">{reason}</span>
               </div>
               {note.trim() && (
                 <div className="flex flex-col gap-0.5 pt-1 border-t border-outline mt-1">
