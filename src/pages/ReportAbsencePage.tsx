@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CalendarDatePicker } from '../components/CalendarDatePicker';
 import { RosterPickerDialog } from '../components/RosterPickerDialog';
-import { StatusBadge } from '../components/StatusBadge';
+import { AbsenceStatusBadge } from '../components/StatusBadge';
 import { TopNav } from '../components/TopNav';
 import {
   DEFAULT_EMAIL_SETTINGS,
@@ -20,6 +20,7 @@ import {
   getNextMeetingDateKey,
   getUpcomingMeetingDateKey,
   isMeetingDay,
+  parseAbsenceClassification,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import { isFirebaseConfigured } from '../lib/firebase';
@@ -648,7 +649,9 @@ export function ReportAbsencePage() {
             </p>
           ) : (
             <ul className="flex flex-col divide-y divide-outline">
-              {upcomingAbsences.map((item) => (
+              {upcomingAbsences.map((item) => {
+                const { cleanReason } = parseAbsenceClassification(item.reason);
+                return (
                 <li
                   key={item.id}
                   className="py-3 flex flex-wrap items-center justify-between gap-gutter-sm"
@@ -658,11 +661,11 @@ export function ReportAbsencePage() {
                       {formatShortDate(item.date)} · Build Meeting
                     </span>
                     <span className="font-body text-body-sm text-on-surface-variant">
-                      {item.note ? `${item.reason} · ${item.note}` : item.reason}
+                      {item.note ? `${cleanReason} · ${item.note}` : cleanReason}
                     </span>
                   </div>
                   <div className="flex items-center gap-gutter-md">
-                    <StatusBadge status="absent" labelOverride="Reported" />
+                    <AbsenceStatusBadge reason={item.reason} />
                     <button
                       type="button"
                       onClick={() => cancelAbsence(item.id)}
@@ -672,7 +675,8 @@ export function ReportAbsencePage() {
                     </button>
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </article>

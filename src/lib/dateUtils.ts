@@ -328,6 +328,28 @@ export function slugifyMemberKey(name: string): string {
     .replace(/^-+|-+$/g, '') || 'guest-member';
 }
 
+export type AbsenceClassification = 'excused' | 'unexcused' | null;
+
+export function parseAbsenceClassification(reason: string): {
+  classification: AbsenceClassification;
+  cleanReason: string;
+} {
+  const trimmed = reason.trim();
+  if (/^unexcused\s*[:\-—]\s*/i.test(trimmed)) {
+    return {
+      classification: 'unexcused',
+      cleanReason: trimmed.replace(/^unexcused\s*[:\-—]\s*/i, '').trim(),
+    };
+  }
+  if (/^excused\s*[:\-—]\s*/i.test(trimmed)) {
+    return {
+      classification: 'excused',
+      cleanReason: trimmed.replace(/^excused\s*[:\-—]\s*/i, '').trim(),
+    };
+  }
+  return { classification: null, cleanReason: trimmed };
+}
+
 export function generateSixDigitPin(): string {
   const array = new Uint32Array(1);
   crypto.getRandomValues(array);

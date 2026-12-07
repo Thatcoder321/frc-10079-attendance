@@ -13,7 +13,7 @@ import { ImportPastAttendanceDialog } from '../components/ImportPastAttendanceDi
 import { MemberSummarySection } from '../components/MemberSummarySection';
 import { RosterDialog } from '../components/RosterDialog';
 import { ScheduleDialog } from '../components/ScheduleDialog';
-import { StatusBadge } from '../components/StatusBadge';
+import { AbsenceStatusBadge, StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useSchedule } from '../context/ScheduleContext';
 import {
@@ -44,6 +44,7 @@ import {
   formatTimeHHMM,
   getMeetingWindow,
   getTimeUntilMidnight,
+  parseAbsenceClassification,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import {
@@ -1469,7 +1470,9 @@ export function AdminDashboardPage() {
                     </td>
                   </tr>
                 ) : (
-                  upcomingAbsences.map((item) => (
+                  upcomingAbsences.map((item) => {
+                    const { cleanReason } = parseAbsenceClassification(item.reason);
+                    return (
                     <tr
                       key={item.id}
                       className="hover:bg-surface-canvas transition-colors duration-state-change"
@@ -1503,12 +1506,12 @@ export function AdminDashboardPage() {
                       </td>
                       <td className="py-3.5 px-gutter-md">
                         <span className="font-body text-body-sm text-on-surface-variant">
-                          {item.note ? `${item.reason} · ${item.note}` : item.reason}
+                          {item.note ? `${cleanReason} · ${item.note}` : cleanReason}
                         </span>
                       </td>
                       <td className="py-3.5 px-gutter-md sm:px-gutter-lg">
                         <div className="flex items-center justify-between gap-gutter-sm">
-                          <StatusBadge status="absent" labelOverride="Reported" />
+                          <AbsenceStatusBadge reason={item.reason} />
                           <button
                             type="button"
                             aria-label={`Delete absence for ${item.memberName}`}
@@ -1528,7 +1531,8 @@ export function AdminDashboardPage() {
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>

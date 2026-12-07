@@ -1,3 +1,4 @@
+import { parseAbsenceClassification } from '../lib/dateUtils';
 import type { AttendanceStatus } from '../types/attendance';
 
 interface StatusBadgeProps {
@@ -84,4 +85,34 @@ export function StatusBadge({
       </span>
     </span>
   );
+}
+
+export function AbsenceStatusBadge({ reason }: { reason: string }) {
+  const { classification } = parseAbsenceClassification(reason);
+
+  if (classification === 'unexcused') {
+    return (
+      <span
+        role="status"
+        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-rose-50 border border-rose-300 text-rose-800 shrink-0"
+      >
+        <span className="w-2 h-2 rounded-full bg-rose-600" aria-hidden="true" />
+        <span className="font-label text-label-sm whitespace-nowrap">Unexcused</span>
+      </span>
+    );
+  }
+
+  if (classification === 'excused') {
+    return (
+      <span
+        role="status"
+        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-800 shrink-0"
+      >
+        <span className="w-2 h-2 rounded-full bg-emerald-600" aria-hidden="true" />
+        <span className="font-label text-label-sm whitespace-nowrap">Excused</span>
+      </span>
+    );
+  }
+
+  return <StatusBadge status="absent" labelOverride="Reported" />;
 }

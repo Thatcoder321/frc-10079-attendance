@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { RosterPickerDialog } from './RosterPickerDialog';
-import { StatusBadge } from './StatusBadge';
+import { AbsenceStatusBadge, StatusBadge } from './StatusBadge';
 import {
   cancelAbsence,
   deleteAttendanceRecord,
@@ -16,6 +16,7 @@ import {
   formatTime,
   formatTimeHHMM,
   getMeetingWindow,
+  parseAbsenceClassification,
 } from '../lib/dateUtils';
 import type {
   AbsenceRecord,
@@ -697,6 +698,7 @@ export function MemberSummarySection({
                 {filteredAbsences.map((item) => {
                   const isPast = item.date < todayKey;
                   const isToday = item.date === todayKey;
+                  const { cleanReason } = parseAbsenceClassification(item.reason);
                   return (
                     <li
                       key={item.id}
@@ -712,6 +714,7 @@ export function MemberSummarySection({
                           >
                             {formatShortDate(item.date)} ({item.date})
                           </button>
+                          <AbsenceStatusBadge reason={item.reason} />
                           <span
                             className={`px-2 py-0.5 rounded-full font-label text-label-sm ${
                               isToday
@@ -725,7 +728,7 @@ export function MemberSummarySection({
                           </span>
                         </div>
                         <span className="font-body text-body-sm text-on-surface-variant">
-                          {item.note ? `${item.reason} · ${item.note}` : item.reason}
+                          {item.note ? `${cleanReason} · ${item.note}` : cleanReason}
                         </span>
                       </div>
 
