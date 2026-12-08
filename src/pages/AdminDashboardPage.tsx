@@ -13,7 +13,7 @@ import { ImportPastAttendanceDialog } from '../components/ImportPastAttendanceDi
 import { MemberSummarySection } from '../components/MemberSummarySection';
 import { RosterDialog } from '../components/RosterDialog';
 import { ScheduleDialog } from '../components/ScheduleDialog';
-import { AbsenceStatusBadge, StatusBadge } from '../components/StatusBadge';
+import { AbsenceStatusBadge, LateArrivalBadge, StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useSchedule } from '../context/ScheduleContext';
 import {
@@ -44,6 +44,7 @@ import {
   formatTimeHHMM,
   getMeetingWindow,
   getTimeUntilMidnight,
+  isAttendanceLate,
   parseAbsenceClassification,
   useCurrentDateKey,
 } from '../lib/dateUtils';
@@ -62,7 +63,7 @@ import type {
   TeamMember,
 } from '../types/attendance';
 
-type FilterStatus = 'all' | 'in' | 'left' | 'forced';
+type FilterStatus = 'all' | 'in' | 'left' | 'late' | 'forced';
 
 const GOOGLE_SHEET_URL =
   'https://docs.google.com/spreadsheets/d/1GC94Ehfx0915WGBJtp1mDLtvIg2Y3PLklzd2dJM21p4/edit?usp=sharing';
@@ -74,6 +75,7 @@ interface MergedLogRow {
   subteam: string;
   status: AttendanceStatus;
   forceSignedOut: boolean;
+  arrivedLate: boolean;
   enteredAt: number | null;
   leftAt: number | null;
   durationMinutes: number | null;
@@ -248,9 +250,37 @@ export function AdminDashboardPage() {
   );
 
   const existingAttendanceMemberKeys = useMemo(
-    () => new Set(records.map((r) => r.memberKey)),
+    () =>
+      new Set(
+        records
+          .filter((r) => r.status === 'in' || r.status === 'left')
+          .map((r) => r.memberKey)
+      ),
     [records]
   );
+
+  const absenceByMemberForSelectedDate = useMemo(() => {
+    const map = new Map<string, AbsenceRecord>();
+    const sorted = [...absences]
+      .filter((a) => a.date === selectedDate)
+      .sort((a, b) => a.createdAt - b.createdAt);
+    for (const a of sorted) {
+      if (!map.has(a.memberKey)) {
+        map.set(a.memberKey, a);
+      }
+    }
+    return map;
+  }, [absences, selectedDate]);
+
+  const presentByMemberForSelectedDate = useMemo(() => {
+    const map = new Map<string, AttendanceRecord>();
+    for (const r of records) {
+      if (r.status === 'in' || r.status === 'left') {
+        map.set(r.memberKey, r);
+      }
+    }
+    return map;
+  }, [records]);
 
   const mergedRows = useMemo<MergedLogRow[]>(() => {
     const map = new Map<string, MergedLogRow>();
@@ -258,6 +288,11 @@ export function AdminDashboardPage() {
     for (const r of records) {
       const baseMethod = r.imported ? 'Imported (Past)' : formatMethodLabel(r.method);
       const isForced = Boolean(r.status === 'left' && r.forceSignedOut);
+      const isLate = isAttendanceLate(r, absenceByMemberForSelectedDate.get(r.memberKey));
+      const notes = [baseMethod];
+      if (isForced) notes.push(`Force sign-out (${forceLabel})`);
+      if (isLate) notes.push('Signed in late (had absence)');
+
       map.set(r.memberKey, {
         id: r.id,
         memberKey: r.memberKey,
@@ -265,23 +300,26 @@ export function AdminDashboardPage() {
         subteam: r.subteam,
         status: r.status,
         forceSignedOut: isForced,
+        arrivedLate: isLate,
         enteredAt: r.enteredAt,
         leftAt: r.leftAt,
         durationMinutes: r.durationMinutes ?? null,
         imported: Boolean(r.imported),
-        methodText: isForced ? `${baseMethod} · Force sign-out (${forceLabel})` : baseMethod,
+        methodText: notes.join(' · '),
         rawRecord: r,
       });
     }
 
     return Array.from(map.values()).sort((a, b) => a.memberName.localeCompare(b.memberName));
-  }, [forceLabel, records]);
+  }, [absenceByMemberForSelectedDate, forceLabel, records]);
 
   const stats = useMemo(() => {
     let inBuilding = 0;
     let checkedOut = 0;
     let forceSignedOutCount = 0;
+    let lateCount = 0;
     for (const row of mergedRows) {
+      if (row.arrivedLate) lateCount++;
       if (row.status === 'in') inBuilding++;
       else if (row.status === 'left') {
         checkedOut++;
@@ -296,6 +334,7 @@ export function AdminDashboardPage() {
       inBuilding,
       checkedOut,
       forceSignedOutCount,
+      lateCount,
       absent,
       totalAccounted: mergedRows.length,
       inPct: Math.min(100, Math.round((inBuilding / total) * 100)),
@@ -310,9 +349,11 @@ export function AdminDashboardPage() {
       const statusOk =
         statusFilter === 'all'
           ? true
-          : statusFilter === 'forced'
-            ? row.status === 'left' && row.forceSignedOut
-            : row.status === statusFilter;
+          : statusFilter === 'late'
+            ? row.arrivedLate
+            : statusFilter === 'forced'
+              ? row.status === 'left' && row.forceSignedOut
+              : row.status === statusFilter;
       const searchOk =
         !q ||
         row.memberName.toLowerCase().includes(q) ||
@@ -371,11 +412,17 @@ export function AdminDashboardPage() {
           selectedDate,
           row.memberName,
           row.status === 'in'
-            ? 'In Building'
+            ? row.arrivedLate
+              ? 'In Building (Late)'
+              : 'In Building'
             : row.status === 'left'
               ? row.forceSignedOut
-                ? 'Force Signed Out'
-                : 'Left'
+                ? row.arrivedLate
+                  ? 'Force Signed Out (Late)'
+                  : 'Force Signed Out'
+                : row.arrivedLate
+                  ? 'Left (Late)'
+                  : 'Left'
               : 'Absent',
           formatTime(row.enteredAt),
           formatTime(row.leftAt),
@@ -1076,6 +1123,7 @@ export function AdminDashboardPage() {
                     { key: 'all', label: 'All' },
                     { key: 'in', label: 'In Building' },
                     { key: 'left', label: 'Left' },
+                    { key: 'late', label: 'Late' },
                     { key: 'forced', label: 'Force Out' },
                   ] as const
                 ).map((item) => {
@@ -1256,6 +1304,7 @@ export function AdminDashboardPage() {
                         <StatusBadge
                           status={row.status}
                           forceSignedOut={row.forceSignedOut}
+                          arrivedLate={row.arrivedLate}
                           endTimeLabel={endLabel}
                           forceSignOutTimeLabel={forceLabel}
                           compact
@@ -1472,6 +1521,10 @@ export function AdminDashboardPage() {
                 ) : (
                   upcomingAbsences.map((item) => {
                     const { cleanReason } = parseAbsenceClassification(item.reason);
+                    const lateAttendance =
+                      item.date === selectedDate
+                        ? presentByMemberForSelectedDate.get(item.memberKey) ?? null
+                        : null;
                     return (
                     <tr
                       key={item.id}
@@ -1510,8 +1563,13 @@ export function AdminDashboardPage() {
                         </span>
                       </td>
                       <td className="py-3.5 px-gutter-md sm:px-gutter-lg">
-                        <div className="flex items-center justify-between gap-gutter-sm">
-                          <AbsenceStatusBadge reason={item.reason} />
+                        <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+                          <div className="flex flex-wrap items-center gap-gutter-xs">
+                            <AbsenceStatusBadge reason={item.reason} />
+                            {lateAttendance && (
+                              <LateArrivalBadge enteredAt={lateAttendance.enteredAt} />
+                            )}
+                          </div>
                           <button
                             type="button"
                             aria-label={`Delete absence for ${item.memberName}`}

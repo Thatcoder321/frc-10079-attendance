@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { PinInput, type PinValidationStatus } from '../components/PinInput';
 import { QrScanner } from '../components/QrScanner';
 import { RosterPickerDialog } from '../components/RosterPickerDialog';
@@ -27,6 +28,7 @@ import {
   getMeetingWindow,
   getNextMeetingDateKey,
   getTimeUntilMidnight,
+  isAttendanceLate,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import { isFirebaseConfigured } from '../lib/firebase';
@@ -229,6 +231,7 @@ export function CheckInPage() {
   }, [memberRecord, memberAbsenceToday]);
 
   const isForceSignedOut = Boolean(memberRecord?.status === 'left' && memberRecord?.forceSignedOut);
+  const isLateToday = isAttendanceLate(memberRecord, memberAbsenceToday);
   const enteredText = formatTime(memberRecord?.enteredAt ?? null);
   const leftText = formatTime(memberRecord?.leftAt ?? null);
   const cappedNowMs = Math.min(nowMs, getMeetingWindow(todayKey, schedule).endMs);
@@ -291,9 +294,12 @@ export function CheckInPage() {
         memberName: activeMember.name,
         lockedBy: 'check-in',
       });
+      const isLateArrival = Boolean(updated.arrivedLate || memberAbsenceToday);
       setFeedback({
         type: 'success',
-        message: `${updated.memberName} checked in at ${formatTime(updated.enteredAt)}.`,
+        message: isLateArrival
+          ? `${updated.memberName} marked present (late after reported absence) at ${formatTime(updated.enteredAt)}.`
+          : `${updated.memberName} checked in at ${formatTime(updated.enteredAt)}.`,
       });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Unable to complete check-in.';
@@ -347,9 +353,17 @@ export function CheckInPage() {
     }
   };
 
-  const getRosterMemberStatus = (member: TeamMember): { status: AttendanceStatus; forceSignedOut?: boolean } => {
+  const getRosterMemberStatus = (
+    member: TeamMember
+  ): { status: AttendanceStatus; forceSignedOut?: boolean; arrivedLate?: boolean } => {
     const rec = records.find((r) => r.memberKey === member.id);
-    if (rec) return { status: rec.status, forceSignedOut: rec.forceSignedOut };
+    if (rec) {
+      return {
+        status: rec.status,
+        forceSignedOut: rec.forceSignedOut,
+        arrivedLate: isAttendanceLate(rec),
+      };
+    }
     return { status: 'none' };
   };
 
@@ -431,6 +445,7 @@ export function CheckInPage() {
             <StatusBadge
               status={currentStatus}
               forceSignedOut={isForceSignedOut}
+              arrivedLate={isLateToday}
               endTimeLabel={endLabel}
               forceSignOutTimeLabel={forceLabel}
             />
@@ -448,6 +463,23 @@ export function CheckInPage() {
                 schedule
               </span>
               <p className="font-body text-body-sm text-on-surface">{scheduleNotice}</p>
+            </div>
+          )}
+
+          {currentStatus === 'absent' && sessionState === 'active' && (
+            <div
+              role="status"
+              className="rounded-md bg-amber-50 border border-amber-300 px-gutter-md py-3 flex items-start gap-gutter-sm text-amber-900"
+            >
+              <span
+                className="material-symbols-outlined text-[20px] text-amber-700 shrink-0 mt-0.5"
+                aria-hidden="true"
+              >
+                info
+              </span>
+              <p className="font-body text-body-sm">
+                You have an absence reported for today. If you still made it to the meeting, verify with QR or PIN below to be marked present (late arrival).
+              </p>
             </div>
           )}
 
@@ -565,19 +597,27 @@ export function CheckInPage() {
               <span className="font-label text-label-md text-on-surface">Status:</span>
               <span
                 className={`font-label text-label-md ${
-                  currentStatus === 'in'
-                    ? 'text-on-primary-container'
-                    : currentStatus === 'none'
-                      ? 'text-on-surface-variant'
-                      : 'text-on-surface'
+                  isLateToday
+                    ? 'text-amber-900'
+                    : currentStatus === 'in'
+                      ? 'text-on-primary-container'
+                      : currentStatus === 'none'
+                        ? 'text-on-surface-variant'
+                        : 'text-on-surface'
                 }`}
               >
                 {currentStatus === 'in'
-                  ? 'In Building'
+                  ? isLateToday
+                    ? 'In Building (Late)'
+                    : 'In Building'
                   : currentStatus === 'left'
                     ? isForceSignedOut
-                      ? 'Force Signed Out'
-                      : 'Left Building'
+                      ? isLateToday
+                        ? 'Force Signed Out (Late)'
+                        : 'Force Signed Out'
+                      : isLateToday
+                        ? 'Left Building (Late)'
+                        : 'Left Building'
                     : currentStatus === 'absent'
                       ? 'Absence Reported'
                       : 'Not Checked In'}
@@ -740,11 +780,33 @@ export function CheckInPage() {
 
         {/* 4. Compact Today's Activity Footer Card */}
         <article className="bg-surface border border-outline rounded-lg px-gutter-md sm:px-gutter-lg py-gutter-md flex flex-col gap-gutter-sm">
-          <header className="flex items-center justify-between gap-gutter-sm">
+          <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
             <h2 className="font-title text-title-md text-on-surface">Today’s Activity</h2>
-            <span className="font-body text-body-sm text-on-surface-variant">
-              {activeMember.hasName ? activeMember.name : 'No member selected'}
-            </span>
+            <div className="flex flex-wrap items-center gap-gutter-sm">
+              <span className="font-body text-body-sm text-on-surface-variant">
+                {activeMember.hasName ? activeMember.name : 'No member selected'}
+              </span>
+              {isLateToday && (
+                <span
+                  role="status"
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 font-label text-label-sm shrink-0"
+                >
+                  <span className="w-2 h-2 rounded-full bg-amber-600" aria-hidden="true" />
+                  <span>Late arrival</span>
+                </span>
+              )}
+              {lockedMember && (
+                <Link
+                  to="/stats"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-canvas border border-outline hover:border-outline-strong text-on-primary-container font-label text-label-sm transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                    bar_chart
+                  </span>
+                  <span>View My Stats</span>
+                </Link>
+              )}
+            </div>
           </header>
 
           <div className="grid grid-cols-3 gap-gutter-md pt-gutter-sm border-t border-outline">

@@ -1,9 +1,10 @@
-import { parseAbsenceClassification } from '../lib/dateUtils';
+import { formatTime, parseAbsenceClassification } from '../lib/dateUtils';
 import type { AttendanceStatus } from '../types/attendance';
 
 interface StatusBadgeProps {
   status: AttendanceStatus;
   forceSignedOut?: boolean;
+  arrivedLate?: boolean;
   compact?: boolean;
   labelOverride?: string;
   endTimeLabel?: string;
@@ -13,39 +14,25 @@ interface StatusBadgeProps {
 export function StatusBadge({
   status,
   forceSignedOut = false,
+  arrivedLate = false,
   compact = false,
   labelOverride,
   endTimeLabel = '5:30 PM',
   forceSignOutTimeLabel = '6:00 PM',
 }: StatusBadgeProps) {
-  if (status === 'in') {
-    return (
-      <span
-        role="status"
-        className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-primary-container text-on-primary-container shrink-0"
-      >
-        <span className="w-2 h-2 rounded-full bg-primary" aria-hidden="true" />
-        <span className="font-label text-label-sm whitespace-nowrap">
-          {labelOverride || 'In Building'}
-        </span>
-      </span>
-    );
-  }
+  const withLate = (base: string) => (arrivedLate ? `${base} · Late` : base);
 
-  if (status === 'left') {
-    if (forceSignedOut) {
+  if (status === 'in') {
+    const label = withLate(labelOverride || 'In Building');
+    if (arrivedLate && !labelOverride) {
       return (
         <span
           role="status"
-          title={`Automatically force signed out at ${forceSignOutTimeLabel} (time capped at ${endTimeLabel})`}
-          className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-secondary text-on-secondary shrink-0"
+          title="Signed in late after reporting an absence"
+          className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 shrink-0"
         >
-          <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
-            schedule
-          </span>
-          <span className="font-label text-label-sm whitespace-nowrap">
-            {labelOverride || 'Force Signed Out'}
-          </span>
+          <span className="w-2 h-2 rounded-full bg-amber-600" aria-hidden="true" />
+          <span className="font-label text-label-sm whitespace-nowrap">{label}</span>
         </span>
       );
     }
@@ -53,11 +40,52 @@ export function StatusBadge({
     return (
       <span
         role="status"
-        className="inline-flex items-center px-3 py-1 rounded-full bg-secondary text-on-secondary shrink-0"
+        className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-primary-container text-on-primary-container shrink-0"
       >
-        <span className="font-label text-label-sm whitespace-nowrap">
-          {labelOverride || (compact ? 'Left' : 'Left Building')}
+        <span className="w-2 h-2 rounded-full bg-primary" aria-hidden="true" />
+        <span className="font-label text-label-sm whitespace-nowrap">{label}</span>
+      </span>
+    );
+  }
+
+  if (status === 'left') {
+    if (forceSignedOut) {
+      const label = withLate(labelOverride || 'Force Signed Out');
+      return (
+        <span
+          role="status"
+          title={`Automatically force signed out at ${forceSignOutTimeLabel} (time capped at ${endTimeLabel})${
+            arrivedLate ? '; arrived late after reported absence' : ''
+          }`}
+          className={
+            arrivedLate
+              ? 'inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 shrink-0'
+              : 'inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-secondary text-on-secondary shrink-0'
+          }
+        >
+          <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+            schedule
+          </span>
+          <span className="font-label text-label-sm whitespace-nowrap">{label}</span>
         </span>
+      );
+    }
+
+    const label = withLate(labelOverride || (compact ? 'Left' : 'Left Building'));
+    return (
+      <span
+        role="status"
+        title={arrivedLate ? 'Signed in late after reporting an absence' : undefined}
+        className={
+          arrivedLate
+            ? 'inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 shrink-0'
+            : 'inline-flex items-center px-3 py-1 rounded-full bg-secondary text-on-secondary shrink-0'
+        }
+      >
+        {arrivedLate && (
+          <span className="w-2 h-2 rounded-full bg-amber-600" aria-hidden="true" />
+        )}
+        <span className="font-label text-label-sm whitespace-nowrap">{label}</span>
       </span>
     );
   }
@@ -115,4 +143,18 @@ export function AbsenceStatusBadge({ reason }: { reason: string }) {
   }
 
   return <StatusBadge status="absent" labelOverride="Reported" />;
+}
+
+export function LateArrivalBadge({ enteredAt }: { enteredAt: number | null }) {
+  return (
+    <span
+      role="status"
+      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 font-label text-label-sm shrink-0"
+    >
+      <span className="w-2 h-2 rounded-full bg-amber-600" aria-hidden="true" />
+      <span className="whitespace-nowrap">
+        Signed in late{enteredAt ? ` (${formatTime(enteredAt)})` : ''}
+      </span>
+    </span>
+  );
 }

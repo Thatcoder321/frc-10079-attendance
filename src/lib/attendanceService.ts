@@ -33,6 +33,7 @@ import {
   getNextMeetingDateKey,
   isMeetingDay,
   normalizeMeetingDays,
+  shiftDateKey,
   slugifyMemberKey,
   timeToMinutes,
 } from './dateUtils';
@@ -137,6 +138,116 @@ function createSeedDemoStore(): DemoStore {
       updatedAt: now - 25 * 60 * 1000,
     },
   };
+
+  // Seed two recent scheduled meetings prior to today so stats & history views show multi-day totals in Demo Mode
+  const priorMeetings: string[] = [];
+  let cursor = today;
+  for (let i = 0; i < 21 && priorMeetings.length < 2; i++) {
+    cursor = shiftDateKey(cursor, -1);
+    if (isMeetingDay(cursor)) {
+      priorMeetings.push(cursor);
+    }
+  }
+  const pastSeeds: Array<{
+    date: string;
+    memberKey: string;
+    memberName: string;
+    subteam: string;
+    inOffsetMins: number;
+    outOffsetMins: number;
+    method: VerificationMethod;
+  }> = [
+    ...(priorMeetings[0]
+      ? [
+          {
+            date: priorMeetings[0],
+            memberKey: 'bob-stone',
+            memberName: 'Bob Stone',
+            subteam: 'Mechanical',
+            inOffsetMins: 3,
+            outOffsetMins: 130,
+            method: 'QR' as const,
+          },
+          {
+            date: priorMeetings[0],
+            memberKey: 'lucas-patel',
+            memberName: 'Lucas Patel',
+            subteam: 'Controls & Java',
+            inOffsetMins: 10,
+            outOffsetMins: 120,
+            method: 'PIN' as const,
+          },
+          {
+            date: priorMeetings[0],
+            memberKey: 'jordan-rivera',
+            memberName: 'Jordan Rivera',
+            subteam: 'CAD & Prototyping',
+            inOffsetMins: 0,
+            outOffsetMins: 135,
+            method: 'QR' as const,
+          },
+          {
+            date: priorMeetings[0],
+            memberKey: 'avery-kim',
+            memberName: 'Avery Kim',
+            subteam: 'Electrical',
+            inOffsetMins: 15,
+            outOffsetMins: 110,
+            method: 'PIN' as const,
+          },
+        ]
+      : []),
+    ...(priorMeetings[1]
+      ? [
+          {
+            date: priorMeetings[1],
+            memberKey: 'bob-stone',
+            memberName: 'Bob Stone',
+            subteam: 'Mechanical',
+            inOffsetMins: 5,
+            outOffsetMins: 125,
+            method: 'PIN' as const,
+          },
+          {
+            date: priorMeetings[1],
+            memberKey: 'jordan-rivera',
+            memberName: 'Jordan Rivera',
+            subteam: 'CAD & Prototyping',
+            inOffsetMins: 8,
+            outOffsetMins: 135,
+            method: 'QR' as const,
+          },
+          {
+            date: priorMeetings[1],
+            memberKey: 'sofia-alvarez',
+            memberName: 'Sofia Alvarez',
+            subteam: 'Strategy & Scouting',
+            inOffsetMins: 12,
+            outOffsetMins: 105,
+            method: 'QR' as const,
+          },
+        ]
+      : []),
+  ];
+
+  for (const item of pastSeeds) {
+    const win = getMeetingWindow(item.date);
+    const enteredAt = win.startMs + item.inOffsetMins * 60 * 1000;
+    const leftAt = Math.min(win.endMs, win.startMs + item.outOffsetMins * 60 * 1000);
+    const docId = `${item.date}_${item.memberKey}`;
+    attendance[docId] = {
+      id: docId,
+      date: item.date,
+      memberKey: item.memberKey,
+      memberName: item.memberName,
+      subteam: item.subteam,
+      status: 'left',
+      enteredAt,
+      leftAt,
+      method: item.method,
+      updatedAt: leftAt,
+    };
+  }
 
   const absences: AbsenceRecord[] = [
     {
@@ -378,19 +489,197 @@ export async function setupAdminPassword(email: string, password: string): Promi
   }
 }
 
-export async function sendAdminPasswordReset(email: string): Promise<void> {
+export const PASSWORD_RESET_COOLDOWN_MS = 5 * 60 * 1000;
+const PASSWORD_RESET_COOLDOWN_KEY = 'frc10079_password_reset_cooldown_v1';
+const PASSWORD_RESET_MAX_BURST = 2;
+
+interface PasswordResetCooldownStore {
+  byEmail: Record<string, number>;
+  recentTimestamps: number[];
+}
+
+function canonicalizeEmailForCooldown(email: string): string {
+  const lower = email.trim().toLowerCase();
+  const atIdx = lower.indexOf('@');
+  if (atIdx <= 0) return lower;
+  const local = lower.slice(0, atIdx);
+  const domain = lower.slice(atIdx + 1);
+  if (domain === 'gmail.com' || domain === 'googlemail.com') {
+    const plusIdx = local.indexOf('+');
+    const stripped = plusIdx === -1 ? local : local.slice(0, plusIdx);
+    return `${stripped}@gmail.com`;
+  }
+  return lower;
+}
+
+function readPasswordResetCooldownStore(now: number = Date.now()): PasswordResetCooldownStore {
+  try {
+    const raw = localStorage.getItem(PASSWORD_RESET_COOLDOWN_KEY);
+    if (!raw) return { byEmail: {}, recentTimestamps: [] };
+    const parsed = JSON.parse(raw) as Partial<PasswordResetCooldownStore>;
+    const cleanByEmail: Record<string, number> = {};
+    if (parsed.byEmail && typeof parsed.byEmail === 'object') {
+      for (const [k, exp] of Object.entries(parsed.byEmail)) {
+        if (typeof exp === 'number' && Number.isFinite(exp) && exp > now) {
+          cleanByEmail[k] = exp;
+        }
+      }
+    }
+    const recentTimestamps = Array.isArray(parsed.recentTimestamps)
+      ? parsed.recentTimestamps
+          .filter((ts): ts is number => typeof ts === 'number' && Number.isFinite(ts) && now - ts < PASSWORD_RESET_COOLDOWN_MS)
+          .sort((a, b) => a - b)
+      : [];
+    return { byEmail: cleanByEmail, recentTimestamps };
+  } catch {
+    return { byEmail: {}, recentTimestamps: [] };
+  }
+}
+
+function writePasswordResetCooldownStore(store: PasswordResetCooldownStore): void {
+  try {
+    localStorage.setItem(PASSWORD_RESET_COOLDOWN_KEY, JSON.stringify(store));
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+function recordPasswordResetCooldown(
+  email: string,
+  expiresAt: number = Date.now() + PASSWORD_RESET_COOLDOWN_MS,
+  recordBurstTimestamp: boolean = true
+): void {
+  const now = Date.now();
+  const store = readPasswordResetCooldownStore(now);
+  const key = canonicalizeEmailForCooldown(email);
+  if (key) {
+    store.byEmail[key] = Math.max(store.byEmail[key] ?? 0, expiresAt);
+  }
+  if (recordBurstTimestamp) {
+    store.recentTimestamps.push(now);
+  }
+  writePasswordResetCooldownStore(store);
+}
+
+export function formatPasswordResetWait(remainingMs: number): string {
+  const totalSeconds = Math.max(1, Math.ceil(remainingMs / 1000));
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  if (mins === 0) return `${secs}s`;
+  if (secs === 0) return `${mins}m`;
+  return `${mins}m ${String(secs).padStart(2, '0')}s`;
+}
+
+export function getPasswordResetCooldownRemainingMs(
+  email: string,
+  now: number = Date.now()
+): number {
+  const store = readPasswordResetCooldownStore(now);
+  const key = canonicalizeEmailForCooldown(email);
+  const emailRemaining = key ? Math.max(0, (store.byEmail[key] ?? 0) - now) : 0;
+  const burstRemaining =
+    store.recentTimestamps.length >= PASSWORD_RESET_MAX_BURST
+      ? Math.max(0, store.recentTimestamps[0] + PASSWORD_RESET_COOLDOWN_MS - now)
+      : 0;
+  return Math.max(emailRemaining, burstRemaining);
+}
+
+export async function sendAdminPasswordReset(
+  email: string
+): Promise<{ cooldownMs: number; expiresAt: number }> {
   const cleanEmail = email.trim();
-  if (!cleanEmail) {
-    throw new Error('Please enter your admin email address.');
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid admin email address.');
+  }
+
+  const now = Date.now();
+  const remainingMs = getPasswordResetCooldownRemainingMs(cleanEmail, now);
+  if (remainingMs > 0) {
+    throw new Error(
+      `A password reset email was already requested recently. Please wait ${formatPasswordResetWait(remainingMs)} before trying again.`
+    );
   }
 
   if (!isFirebaseConfigured || !auth) {
-    return;
+    const expiresAt = now + PASSWORD_RESET_COOLDOWN_MS;
+    recordPasswordResetCooldown(cleanEmail, expiresAt);
+    return { cooldownMs: PASSWORD_RESET_COOLDOWN_MS, expiresAt };
+  }
+
+  try {
+    const response = await fetch('/api/password-reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: cleanEmail }),
+    });
+    const data = (await response.json().catch(() => null)) as
+      | {
+          ok?: boolean;
+          cooldownMs?: number;
+          expiresAt?: number;
+          retryAfterSeconds?: number;
+          reason?: string;
+          error?: string;
+        }
+      | null;
+
+    if (response.status === 429) {
+      const expiresAt =
+        typeof data?.expiresAt === 'number'
+          ? data.expiresAt
+          : Date.now() +
+            (typeof data?.retryAfterSeconds === 'number'
+              ? data.retryAfterSeconds * 1000
+              : PASSWORD_RESET_COOLDOWN_MS);
+      recordPasswordResetCooldown(cleanEmail, expiresAt, false);
+      throw new Error(
+        data?.error ||
+          `Please wait ${formatPasswordResetWait(Math.max(1000, expiresAt - Date.now()))} before requesting another reset email.`
+      );
+    }
+
+    if (response.ok && data?.ok) {
+      const expiresAt =
+        typeof data.expiresAt === 'number' ? data.expiresAt : Date.now() + PASSWORD_RESET_COOLDOWN_MS;
+      recordPasswordResetCooldown(cleanEmail, expiresAt);
+      return {
+        cooldownMs: data.cooldownMs ?? PASSWORD_RESET_COOLDOWN_MS,
+        expiresAt,
+      };
+    }
+
+    const shouldFallbackToClientSdk =
+      response.status === 404 ||
+      response.status === 405 ||
+      (response.status === 503 && data?.reason === 'api_key_not_configured');
+
+    if (!shouldFallbackToClientSdk) {
+      throw new Error(data?.error || 'Unable to send password reset email.');
+    }
+  } catch (err: unknown) {
+    // Re-throw real server errors / cooldown blocks; only fall back if /api route is absent
+    if (
+      err instanceof Error &&
+      !err.message.toLowerCase().includes('failed to fetch') &&
+      !err.message.toLowerCase().includes('networkerror')
+    ) {
+      throw err;
+    }
   }
 
   try {
     await sendPasswordResetEmail(auth, cleanEmail);
+    const expiresAt = Date.now() + PASSWORD_RESET_COOLDOWN_MS;
+    recordPasswordResetCooldown(cleanEmail, expiresAt);
+    return { cooldownMs: PASSWORD_RESET_COOLDOWN_MS, expiresAt };
   } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (code === 'auth/too-many-requests') {
+      recordPasswordResetCooldown(cleanEmail, Date.now() + PASSWORD_RESET_COOLDOWN_MS, false);
+    }
     throw new Error(mapAuthErrorMessage(err, 'Unable to send password reset email.'));
   }
 }
@@ -928,6 +1217,29 @@ export function subscribeAttendanceForMember(
   });
 }
 
+export function subscribeAllAttendance(cb: (records: AttendanceRecord[]) => void): () => void {
+  if (!isFirebaseConfigured || !db) {
+    const emit = () => {
+      const list = Object.values(readDemoStore().attendance).sort((a, b) =>
+        b.date.localeCompare(a.date)
+      );
+      cb(list);
+    };
+    emit();
+    return subscribeDemo(emit);
+  }
+
+  return onSnapshot(collection(db, 'attendance'), (snap) => {
+    const list = snap.docs
+      .map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<AttendanceRecord, 'id'>),
+      }))
+      .sort((a, b) => b.date.localeCompare(a.date));
+    cb(list);
+  });
+}
+
 function validateDemoCode(
   store: DemoStore,
   dateKey: string,
@@ -994,6 +1306,29 @@ export async function verifyDailyPin(
   }
 }
 
+async function hasMemberAbsenceBefore(
+  memberKey: string,
+  dateKey: string,
+  referenceMs: number
+): Promise<boolean> {
+  if (!isFirebaseConfigured || !db) {
+    return readDemoStore().absences.some(
+      (a) => a.date === dateKey && a.memberKey === memberKey && a.createdAt <= referenceMs
+    );
+  }
+
+  const absenceSnap = await getDocs(
+    query(collection(db, 'absences'), where('memberKey', '==', memberKey))
+  );
+  return absenceSnap.docs.some((d) => {
+    const data = d.data() as { date?: string; createdAt?: number };
+    return (
+      data.date === dateKey &&
+      (typeof data.createdAt !== 'number' || data.createdAt <= referenceMs)
+    );
+  });
+}
+
 export interface CheckActionInput {
   dateKey: string;
   memberName: string;
@@ -1040,6 +1375,7 @@ export async function submitCheckIn(input: CheckActionInput): Promise<Attendance
     validateDemoCode(store, input.dateKey, input.method, cleanCode);
 
     const existing = store.attendance[docId];
+    const hadPriorAbsence = await hasMemberAbsenceBefore(memberKey, input.dateKey, now);
     const record: AttendanceRecord = {
       id: docId,
       date: input.dateKey,
@@ -1051,6 +1387,7 @@ export async function submitCheckIn(input: CheckActionInput): Promise<Attendance
       leftAt: null,
       method: input.method,
       forceSignedOut: false,
+      arrivedLate: Boolean(existing?.arrivedLate || hadPriorAbsence),
       updatedAt: now,
     };
     store.attendance[docId] = record;
@@ -1059,7 +1396,10 @@ export async function submitCheckIn(input: CheckActionInput): Promise<Attendance
     return record;
   }
 
-  const existingSnap = await getDoc(doc(db, 'attendance', docId));
+  const [existingSnap, hadPriorAbsence] = await Promise.all([
+    getDoc(doc(db, 'attendance', docId)),
+    hasMemberAbsenceBefore(memberKey, input.dateKey, now),
+  ]);
   const existingData = existingSnap.exists() ? (existingSnap.data() as AttendanceRecord) : null;
   const proofId = `${input.dateKey}_${memberKey}_${now}_${generateQrToken().slice(0, 8)}`;
 
@@ -1073,6 +1413,7 @@ export async function submitCheckIn(input: CheckActionInput): Promise<Attendance
     leftAt: null,
     method: input.method,
     forceSignedOut: false,
+    ...(existingData?.arrivedLate || hadPriorAbsence ? { arrivedLate: true } : {}),
     updatedAt: now,
     proofId,
   };
@@ -1173,6 +1514,7 @@ export async function submitCheckOut(input: {
     leftAt,
     method: existingData.method ?? 'PIN',
     forceSignedOut: false,
+    ...(existingData.arrivedLate ? { arrivedLate: true } : {}),
     updatedAt: now,
     ...(typeof existingData.proofId === 'string' && existingData.proofId
       ? { proofId: existingData.proofId }
@@ -1313,6 +1655,7 @@ export async function adminAddAttendanceEntry(input: {
       ? Math.max(0, Math.floor((input.leftAt - input.enteredAt) / 60000))
       : null;
 
+  const hadPriorAbsence = await hasMemberAbsenceBefore(memberKey, dateKey, input.enteredAt);
   const record: AttendanceRecord = {
     id: docId,
     date: dateKey,
@@ -1325,6 +1668,7 @@ export async function adminAddAttendanceEntry(input: {
     durationMinutes,
     method: 'Admin',
     forceSignedOut: false,
+    ...(hadPriorAbsence ? { arrivedLate: true } : {}),
     imported: false,
     updatedAt: now,
   };
@@ -1347,6 +1691,7 @@ export async function adminAddAttendanceEntry(input: {
     durationMinutes: record.durationMinutes,
     method: 'Admin',
     forceSignedOut: false,
+    ...(hadPriorAbsence ? { arrivedLate: true } : {}),
     imported: false,
     updatedAt: now,
   });

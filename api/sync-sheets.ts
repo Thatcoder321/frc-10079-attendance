@@ -39,6 +39,7 @@ interface ParsedAttendanceDoc {
   durationMinutes: number | null;
   method: string;
   forceSignedOut: boolean;
+  arrivedLate: boolean;
   imported: boolean;
 }
 
@@ -286,10 +287,15 @@ function computeDurationMinutes(rec: ParsedAttendanceDoc): number | null {
 }
 
 function formatStatusLabel(rec: ParsedAttendanceDoc): string {
-  if (rec.status === 'in') return 'In Building';
-  if (rec.forceSignedOut) return 'Auto Signed Out';
-  if (rec.imported) return 'Imported (Past)';
-  return 'Checked Out';
+  const base =
+    rec.status === 'in'
+      ? 'In Building'
+      : rec.forceSignedOut
+        ? 'Auto Signed Out'
+        : rec.imported
+          ? 'Imported (Past)'
+          : 'Checked Out';
+  return rec.arrivedLate ? `${base} (Late)` : base;
 }
 
 async function ensureTabsExist(
@@ -395,11 +401,26 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     'docs10079';
 
   try {
-    const [accessToken, attendanceDocs, memberDocs] = await Promise.all([
+    const [accessToken, attendanceDocs, memberDocs, absenceDocs] = await Promise.all([
       getGoogleAccessToken(serviceAccountEmail, privateKey),
       fetchAllFirestoreCollection(projectId, 'attendance'),
       fetchAllFirestoreCollection(projectId, 'members'),
+      fetchAllFirestoreCollection(projectId, 'absences'),
     ]);
+
+    const earliestAbsenceByKeyDate = new Map<string, number>();
+    for (const doc of absenceDocs) {
+      const fields = doc.fields ?? {};
+      const date = getStringField(fields, 'date');
+      const memberKey = getStringField(fields, 'memberKey');
+      if (!date || !memberKey) continue;
+      const createdAt = getNumberField(fields, 'createdAt') ?? 0;
+      const key = `${date}_${memberKey}`;
+      const existing = earliestAbsenceByKeyDate.get(key);
+      if (existing === undefined || createdAt < existing) {
+        earliestAbsenceByKeyDate.set(key, createdAt);
+      }
+    }
 
     interface RosterEntry {
       name: string;
@@ -427,21 +448,31 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       .map((doc) => {
         const fields = doc.fields ?? {};
         const docId = doc.name.split('/').pop() ?? doc.name;
+        const date = getStringField(fields, 'date');
         const memberKey = getStringField(fields, 'memberKey');
         const rawName = getStringField(fields, 'memberName');
         const rosterEntry = rosterMap.get(memberKey);
         const canonicalName = rosterEntry?.fullName || rosterEntry?.name || rawName;
+        const enteredAt = getNumberField(fields, 'enteredAt');
+        const priorAbsenceCreatedAt =
+          date && memberKey ? earliestAbsenceByKeyDate.get(`${date}_${memberKey}`) : undefined;
+        const arrivedLate =
+          getBooleanField(fields, 'arrivedLate') ||
+          (priorAbsenceCreatedAt !== undefined &&
+            (enteredAt === null || priorAbsenceCreatedAt <= enteredAt));
+
         return {
           id: docId,
-          date: getStringField(fields, 'date'),
+          date,
           memberKey,
           memberName: canonicalName,
           status: getStringField(fields, 'status'),
-          enteredAt: getNumberField(fields, 'enteredAt'),
+          enteredAt,
           leftAt: getNumberField(fields, 'leftAt'),
           durationMinutes: getNumberField(fields, 'durationMinutes'),
           method: getStringField(fields, 'method'),
           forceSignedOut: getBooleanField(fields, 'forceSignedOut'),
+          arrivedLate,
           imported: getBooleanField(fields, 'imported'),
         };
       })

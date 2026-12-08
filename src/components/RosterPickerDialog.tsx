@@ -11,7 +11,9 @@ interface RosterPickerDialogProps {
   onChooseManual?: () => void;
   allowManual?: boolean;
   title?: string;
-  getStatus?: (member: TeamMember) => { status: AttendanceStatus; forceSignedOut?: boolean };
+  getStatus?: (
+    member: TeamMember
+  ) => { status: AttendanceStatus; forceSignedOut?: boolean; arrivedLate?: boolean };
 }
 
 export function RosterPickerDialog({
@@ -194,6 +196,7 @@ export function RosterPickerDialog({
                           <StatusBadge
                             status={statusInfo.status}
                             forceSignedOut={statusInfo.forceSignedOut}
+                            arrivedLate={statusInfo.arrivedLate}
                             compact
                           />
                         )}

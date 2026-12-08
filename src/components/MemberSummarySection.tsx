@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { RosterPickerDialog } from './RosterPickerDialog';
-import { AbsenceStatusBadge, StatusBadge } from './StatusBadge';
+import { AbsenceStatusBadge, LateArrivalBadge, StatusBadge } from './StatusBadge';
 import {
   cancelAbsence,
   deleteAttendanceRecord,
@@ -16,8 +16,10 @@ import {
   formatTime,
   formatTimeHHMM,
   getMeetingWindow,
+  isAttendanceLate,
   parseAbsenceClassification,
 } from '../lib/dateUtils';
+import { formatMinutesLabel, getRecordDurationMinutes } from '../lib/memberStats';
 import type {
   AbsenceRecord,
   AttendanceRecord,
@@ -41,33 +43,6 @@ interface MemberSummarySectionProps {
 }
 
 type MemberAbsenceFilter = 'all' | 'past' | 'upcoming';
-
-function formatMinutesLabel(minutes: number | null): string {
-  if (minutes === null || !Number.isFinite(minutes) || minutes < 0) return '—';
-  const rounded = Math.round(minutes);
-  if (rounded < 1) return '< 1m';
-  const hours = Math.floor(rounded / 60);
-  const mins = rounded % 60;
-  return hours === 0 ? `${mins}m` : `${hours}h ${String(mins).padStart(2, '0')}m`;
-}
-
-function getRecordDurationMinutes(
-  record: AttendanceRecord,
-  schedule: MeetingSchedule,
-  nowMs: number
-): number | null {
-  if (record.enteredAt !== null && record.leftAt !== null) {
-    return Math.max(0, Math.floor((record.leftAt - record.enteredAt) / 60000));
-  }
-  if (record.status === 'in' && record.enteredAt !== null) {
-    const cappedEnd = Math.min(nowMs, getMeetingWindow(record.date, schedule).endMs);
-    return Math.max(0, Math.floor((cappedEnd - record.enteredAt) / 60000));
-  }
-  if (typeof record.durationMinutes === 'number' && record.durationMinutes >= 0) {
-    return Math.round(record.durationMinutes);
-  }
-  return null;
-}
 
 export function MemberSummarySection({
   members,
@@ -139,6 +114,23 @@ export function MemberSummarySection({
       .sort((a, b) => b.date.localeCompare(a.date));
   }, [nowMs, rawRecords, schedule]);
 
+  const absencesByDate = useMemo(() => {
+    const map = new Map<string, AbsenceRecord>();
+    const asc = [...memberAbsences].sort((a, b) => a.createdAt - b.createdAt);
+    for (const a of asc) {
+      if (!map.has(a.date)) map.set(a.date, a);
+    }
+    return map;
+  }, [memberAbsences]);
+
+  const attendedByDate = useMemo(() => {
+    const map = new Map<string, AttendanceRecord>();
+    for (const rec of attendedRecords) {
+      map.set(rec.date, rec);
+    }
+    return map;
+  }, [attendedRecords]);
+
   const displayName =
     rosterMember?.name ||
     selectedMemberFallbackName ||
@@ -203,6 +195,7 @@ export function MemberSummarySection({
           : rec.forceSignedOut
             ? 'Force Signed Out'
             : 'Left';
+      const isLate = isAttendanceLate(rec, absencesByDate.get(rec.date));
       const searchable = [
         rec.date,
         formatShortDate(rec.date),
@@ -210,12 +203,13 @@ export function MemberSummarySection({
         formatPickerDateLabel(rec.date),
         methodLabel,
         statusLabel,
+        isLate ? 'late signed in late' : '',
       ]
         .join(' ')
         .toLowerCase();
       return searchable.includes(q);
     });
-  }, [attendedRecords, meetingSearch]);
+  }, [absencesByDate, attendedRecords, meetingSearch]);
 
   const filteredAbsences = useMemo(() => {
     const q = absenceSearch.trim().toLowerCase();
@@ -507,12 +501,14 @@ export function MemberSummarySection({
                   <tbody className="divide-y divide-outline">
                     {filteredMeetings.map((rec) => {
                       const isForced = Boolean(rec.status === 'left' && rec.forceSignedOut);
+                      const isLate = isAttendanceLate(rec, absencesByDate.get(rec.date));
                       const baseMethod = rec.imported
                         ? 'Imported (Past)'
                         : formatMethodLabel(rec.method);
-                      const methodText = isForced
-                        ? `${baseMethod} · Force sign-out (${forceLabel})`
-                        : baseMethod;
+                      const notes = [baseMethod];
+                      if (isForced) notes.push(`Force sign-out (${forceLabel})`);
+                      if (isLate) notes.push('Signed in late (had absence)');
+                      const methodText = notes.join(' · ');
                       const cappedEnd = Math.min(
                         nowMs,
                         getMeetingWindow(rec.date, schedule).endMs
@@ -540,6 +536,7 @@ export function MemberSummarySection({
                             <StatusBadge
                               status={rec.status}
                               forceSignedOut={isForced}
+                              arrivedLate={isLate}
                               endTimeLabel={endLabel}
                               forceSignOutTimeLabel={forceLabel}
                               compact
@@ -699,6 +696,7 @@ export function MemberSummarySection({
                   const isPast = item.date < todayKey;
                   const isToday = item.date === todayKey;
                   const { cleanReason } = parseAbsenceClassification(item.reason);
+                  const lateAttendance = attendedByDate.get(item.date);
                   return (
                     <li
                       key={item.id}
@@ -715,6 +713,9 @@ export function MemberSummarySection({
                             {formatShortDate(item.date)} ({item.date})
                           </button>
                           <AbsenceStatusBadge reason={item.reason} />
+                          {lateAttendance && (
+                            <LateArrivalBadge enteredAt={lateAttendance.enteredAt} />
+                          )}
                           <span
                             className={`px-2 py-0.5 rounded-full font-label text-label-sm ${
                               isToday

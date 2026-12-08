@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { MeetingSchedule } from '../types/attendance';
+import type { AbsenceRecord, AttendanceRecord, MeetingSchedule } from '../types/attendance';
 
 export const DEFAULT_MEETING_SCHEDULE: MeetingSchedule = {
   meetingDays: [1, 4], // Monday (1) & Thursday (4)
@@ -348,6 +348,22 @@ export function parseAbsenceClassification(reason: string): {
     };
   }
   return { classification: null, cleanReason: trimmed };
+}
+
+export function isAttendanceLate(
+  record: Pick<AttendanceRecord, 'status' | 'enteredAt' | 'arrivedLate'> | null | undefined,
+  matchingAbsence?: Pick<AbsenceRecord, 'createdAt'> | null
+): boolean {
+  if (!record || (record.status !== 'in' && record.status !== 'left')) {
+    return false;
+  }
+  if (record.arrivedLate) {
+    return true;
+  }
+  if (matchingAbsence) {
+    return record.enteredAt === null || matchingAbsence.createdAt <= record.enteredAt;
+  }
+  return false;
 }
 
 export function generateSixDigitPin(): string {

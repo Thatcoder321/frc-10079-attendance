@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
+  formatPasswordResetWait,
+  getPasswordResetCooldownRemainingMs,
   sendAdminPasswordReset,
   setupAdminPassword,
   signInDemoAdmin,
@@ -32,10 +34,21 @@ export function AdminSignInPage() {
   const [resetOpen, setResetOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [resetSubmitting, setResetSubmitting] = useState(false);
+  const [cooldownTick, setCooldownTick] = useState(() => Date.now());
   const [resetFeedback, setResetFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+
+  const resetCooldownMs = getPasswordResetCooldownRemainingMs(resetEmail, cooldownTick);
+
+  useEffect(() => {
+    if (!resetOpen || resetCooldownMs <= 0) return;
+    const id = window.setInterval(() => {
+      setCooldownTick(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [resetCooldownMs, resetOpen]);
 
   useEffect(() => {
     if (!loading && (admin || unlockSession)) {
@@ -88,16 +101,29 @@ export function AdminSignInPage() {
   const openResetDialog = () => {
     setResetEmail(email.trim());
     setResetFeedback(null);
+    setCooldownTick(Date.now());
     setResetOpen(true);
   };
 
   const handlePasswordReset = async (e: FormEvent) => {
     e.preventDefault();
     setResetFeedback(null);
+
+    const remainingMs = getPasswordResetCooldownRemainingMs(resetEmail);
+    if (remainingMs > 0) {
+      setCooldownTick(Date.now());
+      setResetFeedback({
+        type: 'error',
+        message: `Please wait ${formatPasswordResetWait(remainingMs)} before requesting another password reset email.`,
+      });
+      return;
+    }
+
     setResetSubmitting(true);
     try {
       await sendAdminPasswordReset(resetEmail);
       const target = resetEmail.trim();
+      setCooldownTick(Date.now());
       setResetFeedback({
         type: 'success',
         message: isFirebaseConfigured
@@ -105,6 +131,7 @@ export function AdminSignInPage() {
           : `Local Demo Mode: In production, a Firebase password reset link would be sent to ${target}.`,
       });
     } catch (err: unknown) {
+      setCooldownTick(Date.now());
       setResetFeedback({
         type: 'error',
         message: err instanceof Error ? err.message : 'Unable to send password reset email.',
@@ -559,7 +586,7 @@ export function AdminSignInPage() {
                 Reset Admin Password
               </h2>
               <p className="font-body text-body-sm text-on-surface-variant">
-                Enter your registered admin email to receive a password reset link.
+                Enter your registered admin email to receive a password reset link (limited to once every 5 minutes).
               </p>
             </div>
             <button
@@ -592,6 +619,21 @@ export function AdminSignInPage() {
             />
           </label>
 
+          {resetCooldownMs > 0 && (
+            <div className="rounded-md bg-surface-canvas border border-outline px-gutter-md py-2.5 flex items-center gap-gutter-xs text-on-surface-variant">
+              <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+                schedule
+              </span>
+              <p className="font-body text-body-sm">
+                Cooldown active. Next reset email available in{' '}
+                <span className="font-mono text-mono-sm tabular-nums text-on-surface">
+                  {formatPasswordResetWait(resetCooldownMs)}
+                </span>
+                .
+              </p>
+            </div>
+          )}
+
           {resetFeedback && (
             <div
               role={resetFeedback.type === 'error' ? 'alert' : 'status'}
@@ -618,10 +660,14 @@ export function AdminSignInPage() {
             </button>
             <button
               type="submit"
-              disabled={resetSubmitting}
-              className="px-gutter-lg py-2.5 rounded-full bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors duration-state-change disabled:opacity-60"
+              disabled={resetSubmitting || resetCooldownMs > 0}
+              className="px-gutter-lg py-2.5 rounded-full bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors duration-state-change disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              {resetSubmitting ? 'Sending...' : 'Send Reset Link'}
+              {resetSubmitting
+                ? 'Sending...'
+                : resetCooldownMs > 0
+                  ? `Wait ${formatPasswordResetWait(resetCooldownMs)}`
+                  : 'Send Reset Link'}
             </button>
           </footer>
         </form>

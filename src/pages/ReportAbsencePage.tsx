@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CalendarDatePicker } from '../components/CalendarDatePicker';
 import { RosterPickerDialog } from '../components/RosterPickerDialog';
-import { AbsenceStatusBadge } from '../components/StatusBadge';
+import { AbsenceStatusBadge, LateArrivalBadge } from '../components/StatusBadge';
 import { TopNav } from '../components/TopNav';
 import {
   DEFAULT_EMAIL_SETTINGS,
   cancelAbsence,
   submitAbsence,
   subscribeAbsencesForMember,
+  subscribeAttendanceForMember,
   subscribeEmailSettings,
   subscribeMembers,
 } from '../lib/attendanceService';
@@ -32,6 +33,7 @@ import {
 } from '../lib/memberStorage';
 import type {
   AbsenceRecord,
+  AttendanceRecord,
   EmailNotificationSettings,
   TeamMember,
 } from '../types/attendance';
@@ -126,6 +128,7 @@ export function ReportAbsencePage() {
 
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
+  const [memberAttendance, setMemberAttendance] = useState<AttendanceRecord[]>([]);
 
   const [lockedMember, setLockedMember] = useState<LockedDeviceMember | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState<string>('');
@@ -175,9 +178,15 @@ export function ReportAbsencePage() {
   useEffect(() => {
     if (!lockedMember) {
       setAbsences([]);
+      setMemberAttendance([]);
       return;
     }
-    return subscribeAbsencesForMember(lockedMember.memberId, setAbsences);
+    const unsubAbs = subscribeAbsencesForMember(lockedMember.memberId, setAbsences);
+    const unsubAtt = subscribeAttendanceForMember(lockedMember.memberId, setMemberAttendance);
+    return () => {
+      unsubAbs();
+      unsubAtt();
+    };
   }, [lockedMember]);
 
   useEffect(() => {
@@ -271,6 +280,16 @@ export function ReportAbsencePage() {
     if (!resolvedMember.key) return [];
     return absences.filter((a) => a.date >= todayKey && a.memberKey === resolvedMember.key);
   }, [absences, resolvedMember.key, todayKey]);
+
+  const attendedByDate = useMemo(() => {
+    const map = new Map<string, AttendanceRecord>();
+    for (const r of memberAttendance) {
+      if (r.status === 'in' || r.status === 'left') {
+        map.set(r.date, r);
+      }
+    }
+    return map;
+  }, [memberAttendance]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -651,6 +670,7 @@ export function ReportAbsencePage() {
             <ul className="flex flex-col divide-y divide-outline">
               {upcomingAbsences.map((item) => {
                 const { cleanReason } = parseAbsenceClassification(item.reason);
+                const lateAttendance = attendedByDate.get(item.date);
                 return (
                 <li
                   key={item.id}
@@ -664,15 +684,18 @@ export function ReportAbsencePage() {
                       {item.note ? `${cleanReason} · ${item.note}` : cleanReason}
                     </span>
                   </div>
-                  <div className="flex items-center gap-gutter-md">
+                  <div className="flex flex-wrap items-center gap-gutter-sm">
                     <AbsenceStatusBadge reason={item.reason} />
-                    <button
-                      type="button"
-                      onClick={() => cancelAbsence(item.id)}
-                      className="text-on-surface-variant hover:text-on-surface underline underline-offset-4 font-label text-label-sm transition-colors duration-state-change"
-                    >
-                      Cancel
-                    </button>
+                    {lateAttendance && <LateArrivalBadge enteredAt={lateAttendance.enteredAt} />}
+                    {!lateAttendance && (
+                      <button
+                        type="button"
+                        onClick={() => cancelAbsence(item.id)}
+                        className="text-on-surface-variant hover:text-on-surface underline underline-offset-4 font-label text-label-sm transition-colors duration-state-change"
+                      >
+                        Cancel
+                      </button>
+                    )}
                   </div>
                 </li>
                 );

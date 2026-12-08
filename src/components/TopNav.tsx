@@ -55,6 +55,18 @@ export function TopNav() {
                   Report Absence
                 </span>
               </NavLink>
+              <NavLink
+                to="/stats"
+                className={({ isActive }) =>
+                  isActive
+                    ? 'h-full inline-flex items-center border-b-2 border-primary text-on-primary-container px-gutter-xs transition-colors duration-state-change ease-state-change'
+                    : 'h-full inline-flex items-center border-b-2 border-transparent text-on-surface-variant hover:text-on-surface px-gutter-xs transition-colors duration-state-change ease-state-change'
+                }
+              >
+                <span className="font-label text-label-lg whitespace-nowrap">
+                  My Stats
+                </span>
+              </NavLink>
             </div>
           </nav>
 
@@ -76,27 +88,37 @@ export function TopNav() {
 
         {/* Mobile Bottom Row Navigation Tabs */}
         <nav aria-label="Primary navigation mobile" className="sm:hidden border-t border-outline">
-          <div className="grid grid-cols-2">
+          <div className="grid grid-cols-3">
             <NavLink
               to="/"
               end
               className={({ isActive }) =>
                 isActive
-                  ? 'py-2.5 px-2 inline-flex items-center justify-center border-b-2 border-primary text-on-primary-container transition-colors duration-state-change ease-state-change'
-                  : 'py-2.5 px-2 inline-flex items-center justify-center border-b-2 border-transparent text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change'
+                  ? 'py-2.5 px-1 inline-flex items-center justify-center border-b-2 border-primary text-on-primary-container transition-colors duration-state-change ease-state-change'
+                  : 'py-2.5 px-1 inline-flex items-center justify-center border-b-2 border-transparent text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change'
               }
             >
-              <span className="font-label text-label-md whitespace-nowrap">Check In / Out</span>
+              <span className="font-label text-label-sm whitespace-nowrap">Check In / Out</span>
             </NavLink>
             <NavLink
               to="/absence"
               className={({ isActive }) =>
                 isActive
-                  ? 'py-2.5 px-2 inline-flex items-center justify-center border-b-2 border-primary text-on-primary-container transition-colors duration-state-change ease-state-change'
-                  : 'py-2.5 px-2 inline-flex items-center justify-center border-b-2 border-transparent text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change'
+                  ? 'py-2.5 px-1 inline-flex items-center justify-center border-b-2 border-primary text-on-primary-container transition-colors duration-state-change ease-state-change'
+                  : 'py-2.5 px-1 inline-flex items-center justify-center border-b-2 border-transparent text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change'
               }
             >
-              <span className="font-label text-label-md whitespace-nowrap">Report Absence</span>
+              <span className="font-label text-label-sm whitespace-nowrap">Report Absence</span>
+            </NavLink>
+            <NavLink
+              to="/stats"
+              className={({ isActive }) =>
+                isActive
+                  ? 'py-2.5 px-1 inline-flex items-center justify-center border-b-2 border-primary text-on-primary-container transition-colors duration-state-change ease-state-change'
+                  : 'py-2.5 px-1 inline-flex items-center justify-center border-b-2 border-transparent text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change'
+              }
+            >
+              <span className="font-label text-label-sm whitespace-nowrap">My Stats</span>
             </NavLink>
           </div>
         </nav>
