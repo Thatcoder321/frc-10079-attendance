@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AbsenceExcuseButton } from './AbsenceExcuseButton';
 import { RosterPickerDialog } from './RosterPickerDialog';
 import { AbsenceStatusBadge, LateArrivalBadge, StatusBadge } from './StatusBadge';
 import {
@@ -33,6 +34,7 @@ interface MemberSummarySectionProps {
   schedule: MeetingSchedule;
   todayKey: string;
   nowMs: number;
+  adminEmail?: string;
   expanded: boolean;
   onToggleExpanded: () => void;
   selectedMemberKey: string;
@@ -50,6 +52,7 @@ export function MemberSummarySection({
   schedule,
   todayKey,
   nowMs,
+  adminEmail = 'Admin',
   expanded,
   onToggleExpanded,
   selectedMemberKey,
@@ -730,29 +733,33 @@ export function MemberSummarySection({
                         </div>
                         <span className="font-body text-body-sm text-on-surface-variant">
                           {item.note ? `${cleanReason} · ${item.note}` : cleanReason}
+                          {item.excusedAt ? ' (Excused by admin)' : ''}
                         </span>
                       </div>
 
-                      <button
-                        type="button"
-                        aria-label={`Delete absence on ${item.date} for ${item.memberName}`}
-                        onClick={() => {
-                          if (
-                            !window.confirm(
-                              `Delete absence notice on ${formatShortDate(item.date)} for ${item.memberName}?`
-                            )
-                          ) {
-                            return;
-                          }
-                          cancelAbsence(item.id);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-outline hover:border-outline-strong text-on-surface-variant hover:text-on-surface font-label text-label-sm shrink-0"
-                      >
-                        <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                          delete
-                        </span>
-                        <span>Delete</span>
-                      </button>
+                      <div className="flex items-center gap-gutter-xs shrink-0">
+                        <AbsenceExcuseButton absence={item} adminEmail={adminEmail} />
+                        <button
+                          type="button"
+                          aria-label={`Delete absence on ${item.date} for ${item.memberName}`}
+                          onClick={() => {
+                            if (
+                              !window.confirm(
+                                `Delete absence notice on ${formatShortDate(item.date)} for ${item.memberName}?`
+                              )
+                            ) {
+                              return;
+                            }
+                            cancelAbsence(item.id);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-outline hover:border-outline-strong text-on-surface-variant hover:text-on-surface font-label text-label-sm shrink-0"
+                        >
+                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                            delete
+                          </span>
+                          <span>Delete</span>
+                        </button>
+                      </div>
                     </li>
                   );
                 })}

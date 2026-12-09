@@ -11,6 +11,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -18,6 +19,7 @@ import {
   orderBy,
   query,
   setDoc,
+  updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
@@ -33,6 +35,7 @@ import {
   getNextMeetingDateKey,
   isMeetingDay,
   normalizeMeetingDays,
+  parseAbsenceClassification,
   shiftDateKey,
   slugifyMemberKey,
   timeToMinutes,
@@ -256,7 +259,7 @@ function createSeedDemoStore(): DemoStore {
       memberKey: 'noah-williams',
       memberName: 'Noah Williams',
       subteam: 'Drive Team',
-      reason: 'Academics / Exam',
+      reason: 'Unexcused: Working on homework or other projects in lieu of attending assigned meeting',
       note: 'AP Physics lab after school',
       createdAt: now - 3600000,
     },
@@ -266,7 +269,7 @@ function createSeedDemoStore(): DemoStore {
       memberKey: 'bob-stone',
       memberName: 'Bob Stone',
       subteam: 'Mechanical',
-      reason: 'Family',
+      reason: 'Excused: Family commitments (pre-arranged family travel or obligations)',
       note: 'Family dinner out of town',
       createdAt: now - 1800000,
     },
@@ -2010,6 +2013,63 @@ export async function cancelAbsence(absenceId: string): Promise<void> {
     return;
   }
   await deleteDoc(doc(db, 'absences', absenceId));
+}
+
+export async function excuseAbsence(absence: AbsenceRecord, adminEmail: string): Promise<void> {
+  const { classification, cleanReason } = parseAbsenceClassification(absence.reason);
+  if (classification === 'excused') return;
+
+  const nextReason = cleanReason
+    ? `Excused: ${cleanReason}`
+    : 'Excused: At coach’s discretion';
+  const now = Date.now();
+  const by = adminEmail.trim() || 'Admin';
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    store.absences = store.absences.map((a) =>
+      a.id === absence.id
+        ? {
+            ...a,
+            reason: nextReason,
+            previousReason: absence.reason,
+            excusedAt: now,
+            excusedBy: by,
+          }
+        : a
+    );
+    writeDemoStore(store);
+    return;
+  }
+
+  await updateDoc(doc(db, 'absences', absence.id), {
+    reason: nextReason,
+    previousReason: absence.reason,
+    excusedAt: now,
+    excusedBy: by,
+  });
+}
+
+export async function revertAbsenceExcuse(absence: AbsenceRecord): Promise<void> {
+  if (!absence.previousReason) return;
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    store.absences = store.absences.map((a) => {
+      if (a.id !== absence.id) return a;
+      const { previousReason, excusedAt: _at, excusedBy: _by, ...rest } = a;
+      return { ...rest, reason: previousReason ?? a.reason };
+    });
+    writeDemoStore(store);
+    return;
+  }
+
+  await updateDoc(doc(db, 'absences', absence.id), {
+    reason: absence.previousReason,
+    previousReason: deleteField(),
+    excusedAt: deleteField(),
+    excusedBy: deleteField(),
+  });
 }
 
 export function extractQrToken(rawValue: string): string {

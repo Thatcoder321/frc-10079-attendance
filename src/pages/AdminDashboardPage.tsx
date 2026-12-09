@@ -13,6 +13,7 @@ import { ImportPastAttendanceDialog } from '../components/ImportPastAttendanceDi
 import { MemberSummarySection } from '../components/MemberSummarySection';
 import { RosterDialog } from '../components/RosterDialog';
 import { ScheduleDialog } from '../components/ScheduleDialog';
+import { AbsenceExcuseButton } from '../components/AbsenceExcuseButton';
 import { AbsenceStatusBadge, LateArrivalBadge, StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useSchedule } from '../context/ScheduleContext';
@@ -1411,6 +1412,7 @@ export function AdminDashboardPage() {
           schedule={schedule}
           todayKey={todayKey}
           nowMs={nowMs}
+          adminEmail={admin.email}
           expanded={summaryExpanded}
           onToggleExpanded={() => setSummaryExpanded((prev) => !prev)}
           selectedMemberKey={summaryMember?.key ?? ''}
@@ -1560,6 +1562,7 @@ export function AdminDashboardPage() {
                       <td className="py-3.5 px-gutter-md">
                         <span className="font-body text-body-sm text-on-surface-variant">
                           {item.note ? `${cleanReason} · ${item.note}` : cleanReason}
+                          {item.excusedAt ? ' (Excused by admin)' : ''}
                         </span>
                       </td>
                       <td className="py-3.5 px-gutter-md sm:px-gutter-lg">
@@ -1570,22 +1573,25 @@ export function AdminDashboardPage() {
                               <LateArrivalBadge enteredAt={lateAttendance.enteredAt} />
                             )}
                           </div>
-                          <button
-                            type="button"
-                            aria-label={`Delete absence for ${item.memberName}`}
-                            onClick={() => {
-                              if (!window.confirm(`Delete absence notice for ${item.memberName}?`)) {
-                                return;
-                              }
-                              cancelAbsence(item.id);
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-outline hover:border-outline-strong text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change shrink-0"
-                          >
-                            <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                              delete
-                            </span>
-                            <span>Delete</span>
-                          </button>
+                          <div className="flex items-center gap-gutter-xs shrink-0">
+                            <AbsenceExcuseButton absence={item} adminEmail={admin.email} />
+                            <button
+                              type="button"
+                              aria-label={`Delete absence for ${item.memberName}`}
+                              onClick={() => {
+                                if (!window.confirm(`Delete absence notice for ${item.memberName}?`)) {
+                                  return;
+                                }
+                                cancelAbsence(item.id);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-outline hover:border-outline-strong text-on-surface-variant hover:text-on-surface font-label text-label-sm transition-colors duration-state-change shrink-0"
+                            >
+                              <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                                delete
+                              </span>
+                              <span>Delete</span>
+                            </button>
+                          </div>
                         </div>
                       </td>
                     </tr>

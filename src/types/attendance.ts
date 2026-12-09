@@ -39,6 +39,9 @@ export interface AbsenceRecord {
   reason: string;
   note: string;
   createdAt: number;
+  excusedAt?: number;
+  excusedBy?: string;
+  previousReason?: string;
 }
 
 export interface DailyCode {
