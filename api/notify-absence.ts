@@ -30,6 +30,43 @@ interface FirestoreValue {
   doubleValue?: number;
   booleanValue?: boolean;
   arrayValue?: { values?: FirestoreValue[] };
+  mapValue?: { fields?: Record<string, FirestoreValue> };
+}
+
+interface DateRangeOverride {
+  startDate: string;
+  endDate: string;
+  label?: string;
+}
+
+interface WeekdayTimeOverride {
+  startTime?: string;
+  endTime?: string;
+  forceSignOutTime?: string;
+  label?: string;
+}
+
+interface SchedulePhase {
+  effectiveFrom: string;
+  meetingDays: number[];
+  weekdayTimes?: Record<string, WeekdayTimeOverride>;
+}
+
+interface DateScheduleOverride {
+  date: string;
+  isMeeting: boolean;
+  startTime?: string;
+  endTime?: string;
+  forceSignOutTime?: string;
+  label?: string;
+}
+
+interface MeetingScheduleDoc {
+  meetingDays: number[];
+  openAllDayOverride: boolean;
+  noSchoolRanges: DateRangeOverride[];
+  schedulePhases: SchedulePhase[];
+  dateOverrides: DateScheduleOverride[];
 }
 
 interface FirestoreDocument {
@@ -54,7 +91,43 @@ interface AbsenceDoc {
 
 const DEFAULT_RECIPIENTS = ['kfinney@nsd.org', 'cdevidal@nsd.org', 'nethul2011@gmail.com'];
 const TEST_ONLY_RECIPIENT = 'nethul2011@gmail.com';
-const DEFAULT_MEETING_DAYS = [1, 4]; // Monday, Thursday
+const DEFAULT_MEETING_DAYS = [1, 4]; // Monday, Thursday before winter break
+const DEFAULT_NO_SCHOOL_RANGES: DateRangeOverride[] = [
+  {
+    startDate: '2026-12-19',
+    endDate: '2027-01-03',
+    label: 'Winter Break (No School)',
+  },
+];
+const DEFAULT_SCHEDULE_PHASES: SchedulePhase[] = [
+  {
+    effectiveFrom: '2027-01-04',
+    meetingDays: [1, 2, 3, 5],
+    weekdayTimes: {
+      '3': { startTime: '14:00' },
+    },
+  },
+];
+const DEFAULT_DATE_OVERRIDES: DateScheduleOverride[] = [
+  {
+    date: '2027-01-09',
+    isMeeting: true,
+    startTime: '09:00',
+    endTime: '17:00',
+    forceSignOutTime: '17:30',
+    label: 'FRC Kickoff',
+  },
+  {
+    date: '2027-01-18',
+    isMeeting: false,
+    label: 'No School',
+  },
+  {
+    date: '2027-01-25',
+    isMeeting: false,
+    label: 'No School',
+  },
+];
 
 const ABSENCE_ID_PATTERN = /^[A-Za-z0-9_-]{6,160}$/;
 const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -308,22 +381,117 @@ async function fetchEmailSettings(projectId: string): Promise<EmailSettingsDoc> 
   }
 }
 
-async function fetchMeetingSchedule(
-  projectId: string
-): Promise<{ meetingDays: number[]; openAllDayOverride: boolean }> {
+function parseDaysArray(value?: FirestoreValue): number[] {
+  return (value?.arrayValue?.values ?? [])
+    .map((v) => Number(v.integerValue))
+    .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+}
+
+function isMeetingDayForDate(dateKey: string, schedule: MeetingScheduleDoc): boolean {
+  if (schedule.openAllDayOverride) return true;
+
+  const exactOverride = schedule.dateOverrides.find((o) => o.date === dateKey);
+  if (exactOverride) {
+    return exactOverride.isMeeting;
+  }
+
+  const inNoSchoolBreak = schedule.noSchoolRanges.some(
+    (range) => range.startDate <= dateKey && dateKey <= range.endDate
+  );
+  if (inNoSchoolBreak) {
+    return false;
+  }
+
+  const matchingPhases = schedule.schedulePhases
+    .filter((phase) => phase.effectiveFrom <= dateKey)
+    .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+  const activePhase =
+    matchingPhases.length > 0 ? matchingPhases[matchingPhases.length - 1] : null;
+  const activeDays =
+    activePhase && activePhase.meetingDays.length > 0
+      ? activePhase.meetingDays
+      : schedule.meetingDays;
+
+  const weekday = getWeekdayForDateKey(dateKey);
+  return activeDays.includes(weekday);
+}
+
+async function fetchMeetingSchedule(projectId: string): Promise<MeetingScheduleDoc> {
+  const fallback: MeetingScheduleDoc = {
+    meetingDays: DEFAULT_MEETING_DAYS,
+    openAllDayOverride: false,
+    noSchoolRanges: DEFAULT_NO_SCHOOL_RANGES,
+    schedulePhases: DEFAULT_SCHEDULE_PHASES,
+    dateOverrides: DEFAULT_DATE_OVERRIDES,
+  };
+
   try {
     const doc = await fetchFirestoreDoc(projectId, 'settings/schedule');
     const fields = doc?.fields ?? {};
-    const rawDays = (fields.meetingDays?.arrayValue?.values ?? [])
-      .map((v) => Number(v.integerValue))
-      .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+    const rawDays = parseDaysArray(fields.meetingDays);
     const openAllDayOverride = fields.openAllDayOverride?.booleanValue === true;
+
+    const noSchoolRanges: DateRangeOverride[] =
+      fields.noSchoolRanges?.arrayValue !== undefined
+        ? (fields.noSchoolRanges.arrayValue.values ?? [])
+            .map((item) => {
+              const f = item.mapValue?.fields ?? {};
+              const startDate = f.startDate?.stringValue ?? '';
+              const endDate = f.endDate?.stringValue ?? '';
+              const label = f.label?.stringValue;
+              if (!DATE_KEY_PATTERN.test(startDate) || !DATE_KEY_PATTERN.test(endDate)) {
+                return null;
+              }
+              return { startDate, endDate, ...(label ? { label } : {}) };
+            })
+            .filter((r): r is DateRangeOverride => r !== null)
+        : DEFAULT_NO_SCHOOL_RANGES;
+
+    const schedulePhases: SchedulePhase[] =
+      fields.schedulePhases?.arrayValue !== undefined
+        ? (fields.schedulePhases.arrayValue.values ?? [])
+            .map((item) => {
+              const f = item.mapValue?.fields ?? {};
+              const effectiveFrom = f.effectiveFrom?.stringValue ?? '';
+              const phaseDays = parseDaysArray(f.meetingDays);
+              if (!DATE_KEY_PATTERN.test(effectiveFrom) || phaseDays.length === 0) {
+                return null;
+              }
+              return {
+                effectiveFrom,
+                meetingDays: phaseDays,
+              };
+            })
+            .filter((p): p is SchedulePhase => p !== null)
+        : DEFAULT_SCHEDULE_PHASES;
+
+    const dateOverrides: DateScheduleOverride[] =
+      fields.dateOverrides?.arrayValue !== undefined
+        ? (fields.dateOverrides.arrayValue.values ?? [])
+            .map((item) => {
+              const f = item.mapValue?.fields ?? {};
+              const date = f.date?.stringValue ?? '';
+              if (!DATE_KEY_PATTERN.test(date)) {
+                return null;
+              }
+              return {
+                date,
+                isMeeting: f.isMeeting?.booleanValue === true,
+                ...(f.label?.stringValue ? { label: f.label.stringValue } : {}),
+              };
+            })
+            .filter((o): o is DateScheduleOverride => o !== null)
+        : DEFAULT_DATE_OVERRIDES;
+
     return {
       meetingDays: rawDays.length > 0 ? rawDays : DEFAULT_MEETING_DAYS,
       openAllDayOverride,
+      noSchoolRanges,
+      schedulePhases,
+      dateOverrides,
     };
   } catch {
-    return { meetingDays: DEFAULT_MEETING_DAYS, openAllDayOverride: false };
+    return fallback;
   }
 }
 
@@ -551,9 +719,9 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
     try {
       const schedule = await fetchMeetingSchedule(projectId);
-      const { dateKey, weekday } = getTodayInTimeZone(timeZone);
+      const { dateKey } = getTodayInTimeZone(timeZone);
 
-      if (!schedule.openAllDayOverride && !schedule.meetingDays.includes(weekday)) {
+      if (!isMeetingDayForDate(dateKey, schedule)) {
         res.status(200).json({ sent: false, skipped: true, reason: 'not_a_meeting_day', date: dateKey });
         return;
       }
@@ -619,9 +787,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       const schedule = await fetchMeetingSchedule(projectId);
       const { dateKey: todayKey } = getTodayInTimeZone(timeZone);
       const targetDate = payload.date?.trim() || todayKey;
-      const weekday = getWeekdayForDateKey(targetDate);
 
-      if (!settings.testMode && !schedule.openAllDayOverride && !schedule.meetingDays.includes(weekday)) {
+      if (!settings.testMode && !isMeetingDayForDate(targetDate, schedule)) {
         res.status(400).json({
           sent: false,
           error:
@@ -791,8 +958,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   }
 
   const schedule = await fetchMeetingSchedule(projectId);
-  const weekday = getWeekdayForDateKey(date);
-  if (!settings.testMode && !schedule.openAllDayOverride && !schedule.meetingDays.includes(weekday)) {
+  if (!settings.testMode && !isMeetingDayForDate(date, schedule)) {
     res.status(400).json({
       sent: false,
       error: 'That date is not a scheduled meeting day.',

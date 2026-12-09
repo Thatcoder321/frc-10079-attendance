@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
 import { useSchedule } from '../context/ScheduleContext';
 import {
   formatDisplayDate,
-  formatMeetingScheduleLabel,
+  formatMeetingDayWindowLabel,
   formatSpacedPin,
   getTimeUntilMidnight,
 } from '../lib/dateUtils';
@@ -112,7 +112,7 @@ export const CheckInFullscreenDialog = forwardRef<
               {formatDisplayDate(dateKey)} ·{' '}
               {schedule.openAllDayOverride
                 ? 'Open All Day (12:00 AM – 11:59 PM)'
-                : formatMeetingScheduleLabel(schedule)}{' '}
+                : formatMeetingDayWindowLabel(dateKey, schedule)}{' '}
               · Resets at midnight ({countdown})
             </p>
           </div>

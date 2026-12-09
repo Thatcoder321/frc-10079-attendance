@@ -14,10 +14,13 @@ import {
 } from '../lib/attendanceService';
 import { useSchedule } from '../context/ScheduleContext';
 import {
+  formatMeetingDayWindowLabel,
   formatMeetingDays,
   formatMeetingScheduleLabel,
   formatShortDate,
+  getActiveWeekdaySetForDate,
   getFollowingMeetingDateKey,
+  getMeetingDayConfig,
   getNextMeetingDateKey,
   getUpcomingMeetingDateKey,
   isMeetingDay,
@@ -120,11 +123,27 @@ export function ReportAbsencePage() {
         : getFollowingMeetingDateKey(upcomingMeetingKey, schedule),
     [schedule, todayIsMeeting, todayKey, upcomingMeetingKey]
   );
+  const [meetingDate, setMeetingDate] = useState(upcomingMeetingKey);
+  const [reason, setReason] = useState('');
+  const [note, setNote] = useState('');
+
+  const activeReferenceDate = meetingDate || upcomingMeetingKey;
   const daysLong = useMemo(
-    () => formatMeetingDays(schedule.meetingDays, true),
-    [schedule.meetingDays]
+    () =>
+      formatMeetingDays(
+        Array.from(getActiveWeekdaySetForDate(activeReferenceDate, schedule)).sort((a, b) => a - b),
+        true
+      ),
+    [activeReferenceDate, schedule]
   );
-  const scheduleLabel = useMemo(() => formatMeetingScheduleLabel(schedule), [schedule]);
+  const scheduleLabel = useMemo(
+    () => formatMeetingScheduleLabel(schedule, activeReferenceDate),
+    [activeReferenceDate, schedule]
+  );
+  const selectedDateConfig = useMemo(
+    () => (meetingDate ? getMeetingDayConfig(meetingDate, schedule) : null),
+    [meetingDate, schedule]
+  );
 
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
@@ -133,10 +152,6 @@ export function ReportAbsencePage() {
   const [lockedMember, setLockedMember] = useState<LockedDeviceMember | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState<string>('');
   const [rosterPickerOpen, setRosterPickerOpen] = useState(false);
-
-  const [meetingDate, setMeetingDate] = useState(upcomingMeetingKey);
-  const [reason, setReason] = useState('');
-  const [note, setNote] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -311,7 +326,9 @@ export function ReportAbsencePage() {
     if (!emailSettings.testMode && !isMeetingDay(meetingDate, schedule)) {
       setFeedback({
         type: 'error',
-        message: `Meetings are only held on ${daysLong}. Please select a scheduled meeting day.`,
+        message: selectedDateConfig?.label
+          ? `No meeting scheduled on ${formatShortDate(meetingDate)} (${selectedDateConfig.label}). Please select a scheduled meeting day.`
+          : `No meeting scheduled on ${formatShortDate(meetingDate)}. Meetings follow the team schedule (${scheduleLabel}).`,
       });
       return;
     }
@@ -494,7 +511,9 @@ export function ReportAbsencePage() {
                 quickActions="absence"
               />
               <span className="font-body text-body-sm text-on-surface-variant">
-                Meetings are held {scheduleLabel}.
+                {meetingDate && selectedDateConfig?.isMeeting
+                  ? `Meeting hours on ${formatShortDate(meetingDate)}${selectedDateConfig.label ? ` (${selectedDateConfig.label})` : ''}: ${formatMeetingDayWindowLabel(meetingDate, schedule)}.`
+                  : `Meetings are held ${scheduleLabel}.`}
               </span>
 
               {emailSettings.testMode && (
@@ -517,7 +536,9 @@ export function ReportAbsencePage() {
                     event_busy
                   </span>
                   <span className="font-body text-body-sm text-on-surface">
-                    Meetings are only held on {daysLong}. Please select a scheduled meeting day.
+                    {selectedDateConfig?.label
+                      ? `No meeting scheduled on ${formatShortDate(meetingDate)} (${selectedDateConfig.label}). Please select a scheduled meeting day.`
+                      : `No meeting scheduled on ${formatShortDate(meetingDate)}. Meetings follow the team schedule (${scheduleLabel}).`}
                   </span>
                 </div>
               )}

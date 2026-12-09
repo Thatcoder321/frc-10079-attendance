@@ -1,12 +1,54 @@
 import { useEffect, useState } from 'react';
-import type { AbsenceRecord, AttendanceRecord, MeetingSchedule } from '../types/attendance';
+import type {
+  AbsenceRecord,
+  AttendanceRecord,
+  DateScheduleOverride,
+  MeetingSchedule,
+  SchedulePhase,
+} from '../types/attendance';
 
 export const DEFAULT_MEETING_SCHEDULE: MeetingSchedule = {
-  meetingDays: [1, 4], // Monday (1) & Thursday (4)
+  meetingDays: [1, 4], // Off-season default: Monday (1) & Thursday (4)
   startTime: '15:15', // 3:15 PM
-  endTime: '17:30', // 5:30 PM (max counted attendance time)
-  forceSignOutTime: '18:00', // 6:00 PM (auto force sign-out cutoff)
+  endTime: '17:30', // 5:30 PM (max counted attendance time; 2h 15m duration)
+  forceSignOutTime: '18:00', // 6:00 PM (auto force sign-out cutoff; 30m grace)
   openAllDayOverride: false,
+  noSchoolRanges: [
+    {
+      startDate: '2026-12-19',
+      endDate: '2027-01-03',
+      label: 'Winter Break (No School)',
+    },
+  ],
+  schedulePhases: [
+    {
+      effectiveFrom: '2027-01-04',
+      meetingDays: [1, 2, 3, 5], // Mon, Tue, Wed (2 PM), Fri
+      weekdayTimes: {
+        '3': { startTime: '14:00' }, // Wed starts at 2:00 PM; ends 2:00 PM + regular duration
+      },
+    },
+  ],
+  dateOverrides: [
+    {
+      date: '2027-01-09',
+      isMeeting: true,
+      label: 'FRC Kickoff',
+      startTime: '09:00',
+      endTime: '17:00',
+      forceSignOutTime: '17:30',
+    },
+    {
+      date: '2027-01-18',
+      isMeeting: false,
+      label: 'No School',
+    },
+    {
+      date: '2027-01-25',
+      isMeeting: false,
+      label: 'No School',
+    },
+  ],
 };
 
 export type MeetingSessionState = 'no-meeting' | 'before' | 'active' | 'grace' | 'ended';
@@ -51,6 +93,13 @@ export function timeToMinutes(hhmm: string): number {
   return hours * 60 + minutes;
 }
 
+export function minutesToHHMM(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 export function formatTimeHHMM(hhmm: string): string {
   const { hours, minutes } = parseTimeHHMM(hhmm, 15, 15);
   const d = new Date(2026, 0, 1, hours, minutes, 0, 0);
@@ -75,8 +124,161 @@ export function formatMeetingDays(days: number[] | undefined, long: boolean = fa
   return `${labels.slice(0, -1).join(', ')}${long ? ', and ' : ' & '}${labels[labels.length - 1]}`;
 }
 
-export function formatMeetingScheduleLabel(schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE): string {
-  return `${formatMeetingDays(schedule.meetingDays)} · ${formatTimeHHMM(schedule.startTime)} – ${formatTimeHHMM(schedule.endTime)}`;
+export interface MeetingDayConfig {
+  isMeeting: boolean;
+  startTime: string;
+  endTime: string;
+  forceSignOutTime: string;
+  label?: string;
+}
+
+export function getActiveSchedulePhase(
+  dateKey: string,
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
+): SchedulePhase | null {
+  const phases = schedule.schedulePhases ?? [];
+  let matched: SchedulePhase | null = null;
+  for (const phase of phases) {
+    if (!phase.effectiveFrom || dateKey < phase.effectiveFrom) continue;
+    if (!matched || phase.effectiveFrom > matched.effectiveFrom) {
+      matched = phase;
+    }
+  }
+  return matched;
+}
+
+export function getActiveWeekdaySetForDate(
+  dateKey: string,
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
+): Set<number> {
+  const phase = getActiveSchedulePhase(dateKey, schedule);
+  return new Set(normalizeMeetingDays(phase ? phase.meetingDays : schedule.meetingDays));
+}
+
+export function getMeetingDayConfig(
+  dateKey: string,
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
+): MeetingDayConfig {
+  const baseStartMin = timeToMinutes(schedule.startTime);
+  const baseEndMin = timeToMinutes(schedule.endTime);
+  const baseForceMin = Math.max(baseEndMin, timeToMinutes(schedule.forceSignOutTime));
+  const regularDurationMin = Math.max(1, baseEndMin - baseStartMin);
+  const graceDurationMin = Math.max(0, baseForceMin - baseEndMin);
+
+  const resolveTimes = (override?: {
+    startTime?: string;
+    endTime?: string;
+    forceSignOutTime?: string;
+  }) => {
+    const startTime = override?.startTime ?? schedule.startTime;
+    const startMin = timeToMinutes(startTime);
+    const endTime =
+      override?.endTime ??
+      (override?.startTime ? minutesToHHMM(startMin + regularDurationMin) : schedule.endTime);
+    const endMin = timeToMinutes(endTime);
+    const forceSignOutTime =
+      override?.forceSignOutTime ??
+      (override?.startTime || override?.endTime
+        ? minutesToHHMM(endMin + graceDurationMin)
+        : schedule.forceSignOutTime);
+    return { startTime, endTime, forceSignOutTime };
+  };
+
+  const weekday = parseDateKey(dateKey).getDay();
+  const activePhase = getActiveSchedulePhase(dateKey, schedule);
+  const weekdayOverride = activePhase?.weekdayTimes?.[String(weekday)];
+
+  const exactOverride: DateScheduleOverride | undefined = schedule.dateOverrides?.find(
+    (entry) => entry.date === dateKey
+  );
+  if (exactOverride) {
+    if (!exactOverride.isMeeting) {
+      return {
+        isMeeting: false,
+        ...resolveTimes(),
+        label: exactOverride.label,
+      };
+    }
+    const mergedTimes = {
+      startTime: exactOverride.startTime ?? weekdayOverride?.startTime,
+      endTime: exactOverride.endTime ?? weekdayOverride?.endTime,
+      forceSignOutTime: exactOverride.forceSignOutTime ?? weekdayOverride?.forceSignOutTime,
+    };
+    return {
+      isMeeting: true,
+      ...resolveTimes(mergedTimes),
+      label: exactOverride.label,
+    };
+  }
+
+  const blockedRange = schedule.noSchoolRanges?.find(
+    (range) => range.startDate <= dateKey && dateKey <= range.endDate
+  );
+  if (blockedRange) {
+    return {
+      isMeeting: false,
+      ...resolveTimes(),
+      label: blockedRange.label,
+    };
+  }
+
+  const activeDays = getActiveWeekdaySetForDate(dateKey, schedule);
+  return {
+    isMeeting: activeDays.has(weekday),
+    ...resolveTimes(weekdayOverride),
+  };
+}
+
+export function formatMeetingDayWindowLabel(
+  dateKey: string,
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
+): string {
+  const cfg = getMeetingDayConfig(dateKey, schedule);
+  const timeRange = `${formatTimeHHMM(cfg.startTime)} – ${formatTimeHHMM(cfg.endTime)}`;
+  return cfg.label && cfg.isMeeting ? `${cfg.label} · ${timeRange}` : timeRange;
+}
+
+export function formatMeetingScheduleLabel(
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE,
+  referenceDateKey: string = getLocalDateKey()
+): string {
+  const activeDays = Array.from(getActiveWeekdaySetForDate(referenceDateKey, schedule)).sort(
+    (a, b) => a - b
+  );
+  const activePhase = getActiveSchedulePhase(referenceDateKey, schedule);
+  const regularDays: number[] = [];
+  const customParts: string[] = [];
+  const baseDurationMin = Math.max(
+    1,
+    timeToMinutes(schedule.endTime) - timeToMinutes(schedule.startTime)
+  );
+
+  for (const day of activeDays) {
+    const weekdayOverride = activePhase?.weekdayTimes?.[String(day)];
+    if (weekdayOverride) {
+      const endHHMM =
+        weekdayOverride.endTime ??
+        minutesToHHMM(timeToMinutes(weekdayOverride.startTime) + baseDurationMin);
+      customParts.push(
+        `${SHORT_DAY_NAMES[day]} (${formatTimeHHMM(weekdayOverride.startTime)} – ${formatTimeHHMM(endHHMM)})`
+      );
+    } else {
+      regularDays.push(day);
+    }
+  }
+
+  if (customParts.length === 0) {
+    return `${formatMeetingDays(activeDays)} · ${formatTimeHHMM(schedule.startTime)} – ${formatTimeHHMM(schedule.endTime)}`;
+  }
+
+  const parts: string[] = [];
+  if (regularDays.length > 0) {
+    parts.push(
+      `${formatMeetingDays(regularDays)} (${formatTimeHHMM(schedule.startTime)} – ${formatTimeHHMM(schedule.endTime)})`
+    );
+  }
+  parts.push(...customParts);
+  return parts.join(' · ');
 }
 
 export function getLocalDateKey(date: Date = new Date()): string {
@@ -95,8 +297,7 @@ export function isMeetingDay(
   dateKey: string,
   schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
 ): boolean {
-  const day = parseDateKey(dateKey).getDay();
-  return normalizeMeetingDays(schedule.meetingDays).includes(day);
+  return getMeetingDayConfig(dateKey, schedule).isMeeting;
 }
 
 export function getMeetingWindow(
@@ -119,9 +320,10 @@ export function getMeetingWindow(
     };
   }
 
-  const startParsed = parseTimeHHMM(schedule.startTime, 15, 15);
-  const endParsed = parseTimeHHMM(schedule.endTime, 17, 30);
-  const forceParsed = parseTimeHHMM(schedule.forceSignOutTime, 18, 0);
+  const config = getMeetingDayConfig(dateKey, schedule);
+  const startParsed = parseTimeHHMM(config.startTime, 15, 15);
+  const endParsed = parseTimeHHMM(config.endTime, 17, 30);
+  const forceParsed = parseTimeHHMM(config.forceSignOutTime, 18, 0);
 
   const start = new Date(y, (m || 1) - 1, d || 1, startParsed.hours, startParsed.minutes, 0, 0);
   const end = new Date(y, (m || 1) - 1, d || 1, endParsed.hours, endParsed.minutes, 0, 0);
@@ -211,12 +413,12 @@ export function getNextMeetingDateKey(
   fromDate: Date = new Date(),
   schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
 ): string {
-  const meetingDays = new Set(normalizeMeetingDays(schedule.meetingDays));
   const cursor = new Date(fromDate);
-  for (let i = 1; i <= 7; i++) {
+  for (let i = 1; i <= 90; i++) {
     cursor.setDate(cursor.getDate() + 1);
-    if (meetingDays.has(cursor.getDay())) {
-      return getLocalDateKey(cursor);
+    const key = getLocalDateKey(cursor);
+    if (isMeetingDay(key, schedule)) {
+      return key;
     }
   }
   cursor.setDate(fromDate.getDate() + 1);

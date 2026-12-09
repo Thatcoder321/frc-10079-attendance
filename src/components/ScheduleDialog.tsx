@@ -4,11 +4,19 @@ import { saveSchedule } from '../lib/attendanceService';
 import {
   DEFAULT_MEETING_SCHEDULE,
   formatMeetingDays,
+  formatMeetingScheduleLabel,
+  formatShortDate,
   formatTimeHHMM,
+  minutesToHHMM,
   normalizeMeetingDays,
   timeToMinutes,
 } from '../lib/dateUtils';
-import type { MeetingSchedule } from '../types/attendance';
+import type {
+  DateRangeOverride,
+  DateScheduleOverride,
+  MeetingSchedule,
+  SchedulePhase,
+} from '../types/attendance';
 
 interface ScheduleDialogProps {
   open: boolean;
@@ -42,6 +50,21 @@ export function ScheduleDialog({
   const [openAllDayOverride, setOpenAllDayOverride] = useState(
     Boolean(schedule.openAllDayOverride)
   );
+  const [noSchoolRanges, setNoSchoolRanges] = useState<DateRangeOverride[]>(
+    schedule.noSchoolRanges ?? DEFAULT_MEETING_SCHEDULE.noSchoolRanges ?? []
+  );
+  const [schedulePhases, setSchedulePhases] = useState<SchedulePhase[]>(
+    schedule.schedulePhases ?? DEFAULT_MEETING_SCHEDULE.schedulePhases ?? []
+  );
+  const [dateOverrides, setDateOverrides] = useState<DateScheduleOverride[]>(
+    schedule.dateOverrides ?? DEFAULT_MEETING_SCHEDULE.dateOverrides ?? []
+  );
+
+  const [newOverrideDate, setNewOverrideDate] = useState('');
+  const [newOverrideType, setNewOverrideType] = useState<'off' | 'meeting'>('off');
+  const [newOverrideLabel, setNewOverrideLabel] = useState('');
+  const [newOverrideStart, setNewOverrideStart] = useState('09:00');
+  const [newOverrideEnd, setNewOverrideEnd] = useState('17:00');
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -56,6 +79,17 @@ export function ScheduleDialog({
       setEndTime(schedule.endTime);
       setForceSignOutTime(schedule.forceSignOutTime);
       setOpenAllDayOverride(Boolean(schedule.openAllDayOverride));
+      setNoSchoolRanges(
+        schedule.noSchoolRanges ?? DEFAULT_MEETING_SCHEDULE.noSchoolRanges ?? []
+      );
+      setSchedulePhases(
+        schedule.schedulePhases ?? DEFAULT_MEETING_SCHEDULE.schedulePhases ?? []
+      );
+      setDateOverrides(
+        schedule.dateOverrides ?? DEFAULT_MEETING_SCHEDULE.dateOverrides ?? []
+      );
+      setNewOverrideDate('');
+      setNewOverrideLabel('');
       setError('');
       if (!dialog.open) {
         dialog.showModal();
@@ -104,6 +138,29 @@ export function ScheduleDialog({
     );
   };
 
+  const draftSchedule = useMemo<MeetingSchedule>(
+    () => ({
+      meetingDays,
+      startTime,
+      endTime,
+      forceSignOutTime,
+      openAllDayOverride,
+      noSchoolRanges,
+      schedulePhases,
+      dateOverrides,
+    }),
+    [
+      dateOverrides,
+      endTime,
+      forceSignOutTime,
+      meetingDays,
+      noSchoolRanges,
+      openAllDayOverride,
+      schedulePhases,
+      startTime,
+    ]
+  );
+
   const previewSummary = useMemo(() => {
     if (openAllDayOverride) {
       return 'All-Day Override active: check-in & check-out open 12:00 AM – 11:59 PM on any day.';
@@ -111,15 +168,73 @@ export function ScheduleDialog({
     if (meetingDays.length === 0) {
       return 'Select at least one meeting day.';
     }
-    const daysText = formatMeetingDays(meetingDays);
-    const startLabel = formatTimeHHMM(startTime);
-    const endLabel = formatTimeHHMM(endTime);
+    const baseText = formatMeetingScheduleLabel(draftSchedule);
     const forceLabel = formatTimeHHMM(forceSignOutTime);
     const hasGrace = timeToMinutes(forceSignOutTime) > timeToMinutes(endTime);
-    return hasGrace
-      ? `${daysText} · ${startLabel} – ${endLabel} (grace sign-out until ${forceLabel}, capped at ${endLabel})`
-      : `${daysText} · ${startLabel} – ${endLabel} (auto force sign-out at ${forceLabel})`;
-  }, [endTime, forceSignOutTime, meetingDays, openAllDayOverride, startTime]);
+    const timingNote = hasGrace
+      ? `grace sign-out until ${forceLabel}, capped at ${formatTimeHHMM(endTime)}`
+      : `auto force sign-out at ${forceLabel}`;
+    const extrasCount =
+      noSchoolRanges.length + schedulePhases.length + dateOverrides.length;
+    return extrasCount > 0
+      ? `${baseText} (${timingNote}) · ${noSchoolRanges.length} break, ${schedulePhases.length} phase, ${dateOverrides.length} date exceptions configured`
+      : `${baseText} (${timingNote})`;
+  }, [
+    dateOverrides.length,
+    draftSchedule,
+    endTime,
+    forceSignOutTime,
+    meetingDays.length,
+    noSchoolRanges.length,
+    openAllDayOverride,
+    schedulePhases.length,
+  ]);
+
+  const handleAddDateOverride = () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(newOverrideDate)) {
+      setError('Select a valid exception date first.');
+      return;
+    }
+    if (
+      newOverrideType === 'meeting' &&
+      timeToMinutes(newOverrideEnd) <= timeToMinutes(newOverrideStart)
+    ) {
+      setError('Exception meeting end time must be after start time.');
+      return;
+    }
+
+    const nextOverride: DateScheduleOverride =
+      newOverrideType === 'meeting'
+        ? {
+            date: newOverrideDate,
+            isMeeting: true,
+            startTime: newOverrideStart,
+            endTime: newOverrideEnd,
+            forceSignOutTime: minutesToHHMM(
+              Math.min(23 * 60 + 59, timeToMinutes(newOverrideEnd) + 30)
+            ),
+            ...(newOverrideLabel.trim() ? { label: newOverrideLabel.trim() } : {}),
+          }
+        : {
+            date: newOverrideDate,
+            isMeeting: false,
+            label: newOverrideLabel.trim() || 'No School',
+          };
+
+    setDateOverrides((prev) =>
+      [...prev.filter((o) => o.date !== newOverrideDate), nextOverride].sort((a, b) =>
+        a.date.localeCompare(b.date)
+      )
+    );
+    setNewOverrideDate('');
+    setNewOverrideLabel('');
+    setError('');
+  };
+
+  const handleRemoveDateOverride = (date: string) => {
+    setDateOverrides((prev) => prev.filter((o) => o.date !== date));
+    setError('');
+  };
 
   const handleResetDefaults = () => {
     setMeetingDays([...DEFAULT_MEETING_SCHEDULE.meetingDays]);
@@ -127,6 +242,21 @@ export function ScheduleDialog({
     setEndTime(DEFAULT_MEETING_SCHEDULE.endTime);
     setForceSignOutTime(DEFAULT_MEETING_SCHEDULE.forceSignOutTime);
     setOpenAllDayOverride(false);
+    setNoSchoolRanges([...(DEFAULT_MEETING_SCHEDULE.noSchoolRanges ?? [])]);
+    setSchedulePhases(
+      (DEFAULT_MEETING_SCHEDULE.schedulePhases ?? []).map((phase) => ({
+        ...phase,
+        meetingDays: [...phase.meetingDays],
+        weekdayTimes: phase.weekdayTimes
+          ? Object.fromEntries(
+              Object.entries(phase.weekdayTimes).map(([k, v]) => [k, { ...v }])
+            )
+          : undefined,
+      }))
+    );
+    setDateOverrides([...(DEFAULT_MEETING_SCHEDULE.dateOverrides ?? [])]);
+    setNewOverrideDate('');
+    setNewOverrideLabel('');
     setError('');
   };
 
@@ -142,6 +272,9 @@ export function ScheduleDialog({
           endTime,
           forceSignOutTime,
           openAllDayOverride,
+          noSchoolRanges,
+          schedulePhases,
+          dateOverrides,
         },
         adminEmail
       );
@@ -255,6 +388,183 @@ export function ScheduleDialog({
                   setError('');
                 }}
               />
+            </div>
+          </div>
+
+          {/* Breaks, Build Phases & Date Exceptions */}
+          <div className="rounded-md bg-surface-canvas border border-outline p-gutter-md flex flex-col gap-gutter-sm">
+            <div>
+              <p className="font-label text-label-md text-on-surface">
+                Breaks, Phases & Date Exceptions
+              </p>
+              <p className="font-body text-body-sm text-on-surface-variant">
+                No-school breaks, seasonal weekday changes (e.g. Jan 4+ build season), and single-day overrides.
+              </p>
+            </div>
+
+            {noSchoolRanges.length > 0 && (
+              <div className="flex flex-col gap-1">
+                <span className="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">
+                  No-School Breaks
+                </span>
+                {noSchoolRanges.map((range) => (
+                  <div
+                    key={`${range.startDate}_${range.endDate}`}
+                    className="flex items-center justify-between gap-gutter-sm rounded-sm bg-surface border border-outline px-2.5 py-1.5 text-body-sm"
+                  >
+                    <span className="text-on-surface">
+                      {formatShortDate(range.startDate)} – {formatShortDate(range.endDate)}
+                      {range.label ? ` · ${range.label}` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNoSchoolRanges((prev) =>
+                          prev.filter(
+                            (r) =>
+                              !(r.startDate === range.startDate && r.endDate === range.endDate)
+                          )
+                        )
+                      }
+                      className="text-on-surface-variant hover:text-on-surface font-label text-label-sm shrink-0"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {schedulePhases.length > 0 && (
+              <div className="flex flex-col gap-1">
+                <span className="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">
+                  Upcoming Phases
+                </span>
+                {schedulePhases.map((phase) => (
+                  <div
+                    key={phase.effectiveFrom}
+                    className="flex items-center justify-between gap-gutter-sm rounded-sm bg-surface border border-outline px-2.5 py-1.5 text-body-sm"
+                  >
+                    <span className="text-on-surface">
+                      From {formatShortDate(phase.effectiveFrom)}: {formatMeetingDays(phase.meetingDays)}
+                      {phase.weekdayTimes?.['3']?.startTime
+                        ? ` (Wed starts ${formatTimeHHMM(phase.weekdayTimes['3'].startTime)})`
+                        : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSchedulePhases((prev) =>
+                          prev.filter((p) => p.effectiveFrom !== phase.effectiveFrom)
+                        )
+                      }
+                      className="text-on-surface-variant hover:text-on-surface font-label text-label-sm shrink-0"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-1">
+              <span className="font-label text-label-sm text-on-surface-variant uppercase tracking-wider">
+                Date Exceptions ({dateOverrides.length})
+              </span>
+              {dateOverrides.length === 0 ? (
+                <p className="font-body text-body-sm text-on-surface-variant">
+                  No single-date overrides configured.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-1 max-h-36 overflow-y-auto">
+                  {dateOverrides.map((ov) => (
+                    <div
+                      key={ov.date}
+                      className="flex items-center justify-between gap-gutter-sm rounded-sm bg-surface border border-outline px-2.5 py-1.5 text-body-sm"
+                    >
+                      <span className="text-on-surface">
+                        {formatShortDate(ov.date)} ·{' '}
+                        {ov.isMeeting
+                          ? `${ov.label ? `${ov.label} (` : ''}${formatTimeHHMM(ov.startTime ?? startTime)} – ${formatTimeHHMM(ov.endTime ?? endTime)}${ov.label ? ')' : ''}`
+                          : ov.label || 'Off Day'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveDateOverride(ov.date)}
+                        className="text-on-surface-variant hover:text-on-surface font-label text-label-sm shrink-0"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-outline mt-1 flex flex-col gap-gutter-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-xs">
+                  <input
+                    type="date"
+                    aria-label="Exception date"
+                    value={newOverrideDate}
+                    onChange={(e) => {
+                      setNewOverrideDate(e.target.value);
+                      setError('');
+                    }}
+                    className="h-9 px-2.5 rounded-md bg-surface border border-outline-strong text-on-surface font-body text-body-sm focus:outline-none focus:border-primary"
+                  />
+                  <select
+                    aria-label="Exception type"
+                    value={newOverrideType}
+                    onChange={(e) =>
+                      setNewOverrideType(e.target.value === 'meeting' ? 'meeting' : 'off')
+                    }
+                    className="h-9 px-2.5 rounded-md bg-surface border border-outline-strong text-on-surface font-body text-body-sm focus:outline-none focus:border-primary"
+                  >
+                    <option value="off">No Meeting / No School</option>
+                    <option value="meeting">Custom Meeting Hours</option>
+                  </select>
+                </div>
+
+                {newOverrideType === 'meeting' && (
+                  <div className="grid grid-cols-2 gap-gutter-xs">
+                    <TimePicker
+                      id="override-start-time"
+                      ariaLabel="Exception start time"
+                      value={newOverrideStart}
+                      onChange={setNewOverrideStart}
+                    />
+                    <TimePicker
+                      id="override-end-time"
+                      ariaLabel="Exception end time"
+                      value={newOverrideEnd}
+                      align="right"
+                      onChange={setNewOverrideEnd}
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-center gap-gutter-xs">
+                  <input
+                    type="text"
+                    aria-label="Exception label"
+                    placeholder={
+                      newOverrideType === 'meeting'
+                        ? 'Label (e.g. FRC Kickoff)'
+                        : 'Label (e.g. No School)'
+                    }
+                    value={newOverrideLabel}
+                    onChange={(e) => setNewOverrideLabel(e.target.value)}
+                    className="flex-1 h-9 px-2.5 rounded-md bg-surface border border-outline-strong text-on-surface font-body text-body-sm focus:outline-none focus:border-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddDateOverride}
+                    className="h-9 px-3 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover font-label text-label-sm shrink-0"
+                  >
+                    Add Date
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 

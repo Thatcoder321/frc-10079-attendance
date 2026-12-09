@@ -25,17 +25,22 @@ import {
 } from 'firebase/firestore';
 import {
   DEFAULT_MEETING_SCHEDULE,
+  formatDisplayDate,
   formatMeetingDays,
+  formatShortDate,
   formatTimeHHMM,
   generateQrToken,
   generateSixDigitPin,
+  getActiveWeekdaySetForDate,
   getLocalDateKey,
+  getMeetingDayConfig,
   getMeetingSessionState,
   getMeetingWindow,
   getNextMeetingDateKey,
   isMeetingDay,
   normalizeMeetingDays,
   parseAbsenceClassification,
+  parseDateKey,
   shiftDateKey,
   slugifyMemberKey,
   timeToMinutes,
@@ -52,10 +57,14 @@ import type {
   AttendanceRecord,
   AttendanceStatus,
   DailyCode,
+  DateRangeOverride,
+  DateScheduleOverride,
   EmailNotificationSettings,
   MeetingSchedule,
+  SchedulePhase,
   TeamMember,
   VerificationMethod,
+  WeekdayTimeOverride,
 } from '../types/attendance';
 
 // ============================================================================
@@ -878,23 +887,119 @@ export async function removeMember(memberId: string): Promise<void> {
 // ============================================================================
 // Site-Wide Meeting Schedule Settings
 // ============================================================================
+const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const HHMM_PATTERN = /^\d{1,2}:\d{2}$/;
+
+function sanitizeNoSchoolRanges(raw?: DateRangeOverride[]): DateRangeOverride[] {
+  if (!Array.isArray(raw)) return [];
+  const clean: DateRangeOverride[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const startDate = typeof item.startDate === 'string' ? item.startDate.trim() : '';
+    const endDate = typeof item.endDate === 'string' ? item.endDate.trim() : '';
+    if (!DATE_KEY_PATTERN.test(startDate) || !DATE_KEY_PATTERN.test(endDate) || startDate > endDate) {
+      continue;
+    }
+    const label = typeof item.label === 'string' && item.label.trim() ? item.label.trim() : '';
+    clean.push(label ? { startDate, endDate, label } : { startDate, endDate });
+  }
+  return clean;
+}
+
+function sanitizeSchedulePhases(raw?: SchedulePhase[]): SchedulePhase[] {
+  if (!Array.isArray(raw)) return [];
+  const clean: SchedulePhase[] = [];
+  for (const phase of raw) {
+    if (!phase || typeof phase !== 'object') continue;
+    const effectiveFrom = typeof phase.effectiveFrom === 'string' ? phase.effectiveFrom.trim() : '';
+    if (!DATE_KEY_PATTERN.test(effectiveFrom)) continue;
+    const meetingDays = normalizeMeetingDays(phase.meetingDays);
+    const weekdayTimes: Record<string, WeekdayTimeOverride> = {};
+    if (phase.weekdayTimes && typeof phase.weekdayTimes === 'object') {
+      for (const [k, wt] of Object.entries(phase.weekdayTimes)) {
+        const dayNum = Number(k);
+        if (!Number.isInteger(dayNum) || dayNum < 0 || dayNum > 6 || !wt) continue;
+        if (typeof wt.startTime !== 'string' || !HHMM_PATTERN.test(wt.startTime)) continue;
+        const entry: WeekdayTimeOverride = { startTime: wt.startTime.trim() };
+        if (typeof wt.endTime === 'string' && HHMM_PATTERN.test(wt.endTime)) {
+          entry.endTime = wt.endTime.trim();
+        }
+        if (typeof wt.forceSignOutTime === 'string' && HHMM_PATTERN.test(wt.forceSignOutTime)) {
+          entry.forceSignOutTime = wt.forceSignOutTime.trim();
+        }
+        weekdayTimes[String(dayNum)] = entry;
+      }
+    }
+    clean.push(
+      Object.keys(weekdayTimes).length > 0
+        ? { effectiveFrom, meetingDays, weekdayTimes }
+        : { effectiveFrom, meetingDays }
+    );
+  }
+  return clean.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+}
+
+function sanitizeDateOverrides(raw?: DateScheduleOverride[]): DateScheduleOverride[] {
+  if (!Array.isArray(raw)) return [];
+  const clean: DateScheduleOverride[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const date = typeof item.date === 'string' ? item.date.trim() : '';
+    if (!DATE_KEY_PATTERN.test(date)) continue;
+    const entry: DateScheduleOverride = {
+      date,
+      isMeeting: Boolean(item.isMeeting),
+    };
+    if (typeof item.label === 'string' && item.label.trim()) {
+      entry.label = item.label.trim();
+    }
+    if (entry.isMeeting) {
+      if (typeof item.startTime === 'string' && HHMM_PATTERN.test(item.startTime)) {
+        entry.startTime = item.startTime.trim();
+      }
+      if (typeof item.endTime === 'string' && HHMM_PATTERN.test(item.endTime)) {
+        entry.endTime = item.endTime.trim();
+      }
+      if (typeof item.forceSignOutTime === 'string' && HHMM_PATTERN.test(item.forceSignOutTime)) {
+        entry.forceSignOutTime = item.forceSignOutTime.trim();
+      }
+    }
+    clean.push(entry);
+  }
+  return clean.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 function normalizeSchedule(raw?: Partial<MeetingSchedule> | null): MeetingSchedule {
   if (!raw) return { ...DEFAULT_MEETING_SCHEDULE };
+  const hasCalendarRules =
+    raw.noSchoolRanges !== undefined ||
+    raw.schedulePhases !== undefined ||
+    raw.dateOverrides !== undefined;
+
   return {
     meetingDays: normalizeMeetingDays(raw.meetingDays),
     startTime:
-      typeof raw.startTime === 'string' && /^\d{1,2}:\d{2}$/.test(raw.startTime)
+      typeof raw.startTime === 'string' && HHMM_PATTERN.test(raw.startTime)
         ? raw.startTime
         : DEFAULT_MEETING_SCHEDULE.startTime,
     endTime:
-      typeof raw.endTime === 'string' && /^\d{1,2}:\d{2}$/.test(raw.endTime)
+      typeof raw.endTime === 'string' && HHMM_PATTERN.test(raw.endTime)
         ? raw.endTime
         : DEFAULT_MEETING_SCHEDULE.endTime,
     forceSignOutTime:
-      typeof raw.forceSignOutTime === 'string' && /^\d{1,2}:\d{2}$/.test(raw.forceSignOutTime)
+      typeof raw.forceSignOutTime === 'string' && HHMM_PATTERN.test(raw.forceSignOutTime)
         ? raw.forceSignOutTime
         : DEFAULT_MEETING_SCHEDULE.forceSignOutTime,
     openAllDayOverride: Boolean(raw.openAllDayOverride),
+    noSchoolRanges: hasCalendarRules
+      ? sanitizeNoSchoolRanges(raw.noSchoolRanges)
+      : [...(DEFAULT_MEETING_SCHEDULE.noSchoolRanges ?? [])],
+    schedulePhases: hasCalendarRules
+      ? sanitizeSchedulePhases(raw.schedulePhases)
+      : [...(DEFAULT_MEETING_SCHEDULE.schedulePhases ?? [])],
+    dateOverrides: hasCalendarRules
+      ? sanitizeDateOverrides(raw.dateOverrides)
+      : [...(DEFAULT_MEETING_SCHEDULE.dateOverrides ?? [])],
     updatedAt: raw.updatedAt,
     updatedBy: raw.updatedBy,
   };
@@ -947,6 +1052,15 @@ export async function saveSchedule(
     endTime: input.endTime,
     forceSignOutTime: input.forceSignOutTime,
     openAllDayOverride: Boolean(input.openAllDayOverride),
+    noSchoolRanges: sanitizeNoSchoolRanges(
+      input.noSchoolRanges ?? DEFAULT_MEETING_SCHEDULE.noSchoolRanges
+    ),
+    schedulePhases: sanitizeSchedulePhases(
+      input.schedulePhases ?? DEFAULT_MEETING_SCHEDULE.schedulePhases
+    ),
+    dateOverrides: sanitizeDateOverrides(
+      input.dateOverrides ?? DEFAULT_MEETING_SCHEDULE.dateOverrides
+    ),
     updatedAt: Date.now(),
     updatedBy: adminEmail,
   };
@@ -1341,18 +1455,29 @@ export interface CheckActionInput {
   schedule?: MeetingSchedule;
 }
 
+function formatNoMeetingMessage(dateKey: string, schedule: MeetingSchedule): string {
+  const dayConfig = getMeetingDayConfig(dateKey, schedule);
+  const nextMeeting = formatDisplayDate(getNextMeetingDateKey(parseDateKey(dateKey), schedule));
+  if (dayConfig.label) {
+    return `No meeting scheduled on ${formatShortDate(dateKey)} (${dayConfig.label}). Next meeting: ${nextMeeting}.`;
+  }
+  const activeDays = Array.from(getActiveWeekdaySetForDate(dateKey, schedule)).sort((a, b) => a - b);
+  const daysLong = formatMeetingDays(activeDays, true);
+  return `No meeting scheduled on ${formatShortDate(dateKey)}. Regular meetings are on ${daysLong} (next: ${nextMeeting}).`;
+}
+
 export async function submitCheckIn(input: CheckActionInput): Promise<AttendanceRecord> {
   const schedule = input.schedule ?? DEFAULT_MEETING_SCHEDULE;
   const sessionState = getMeetingSessionState(input.dateKey, new Date(), schedule);
-  const daysLong = formatMeetingDays(schedule.meetingDays, true);
-  const startLabel = formatTimeHHMM(schedule.startTime);
-  const endLabel = formatTimeHHMM(schedule.endTime);
+  const dayConfig = getMeetingDayConfig(input.dateKey, schedule);
+  const startLabel = formatTimeHHMM(dayConfig.startTime);
+  const endLabel = formatTimeHHMM(dayConfig.endTime);
 
   if (sessionState === 'no-meeting') {
-    throw new Error(`Meetings are only held on ${daysLong} (${startLabel} – ${endLabel}).`);
+    throw new Error(formatNoMeetingMessage(input.dateKey, schedule));
   }
   if (sessionState === 'before') {
-    throw new Error(`Check-in opens at ${startLabel} on ${daysLong}.`);
+    throw new Error(`Check-in opens at ${startLabel} for ${formatShortDate(input.dateKey)}.`);
   }
   if (sessionState === 'grace' || sessionState === 'ended') {
     throw new Error(`Today’s meeting ended at ${endLabel}. Check-in is closed.`);
@@ -1453,13 +1578,12 @@ export async function submitCheckOut(input: {
 }): Promise<AttendanceRecord> {
   const schedule = input.schedule ?? DEFAULT_MEETING_SCHEDULE;
   const sessionState = getMeetingSessionState(input.dateKey, new Date(), schedule);
-  const daysLong = formatMeetingDays(schedule.meetingDays, true);
-  const startLabel = formatTimeHHMM(schedule.startTime);
-  const endLabel = formatTimeHHMM(schedule.endTime);
-  const forceLabel = formatTimeHHMM(schedule.forceSignOutTime);
+  const dayConfig = getMeetingDayConfig(input.dateKey, schedule);
+  const startLabel = formatTimeHHMM(dayConfig.startTime);
+  const forceLabel = formatTimeHHMM(dayConfig.forceSignOutTime);
 
   if (sessionState === 'no-meeting') {
-    throw new Error(`Meetings are only held on ${daysLong} (${startLabel} – ${endLabel}).`);
+    throw new Error(formatNoMeetingMessage(input.dateKey, schedule));
   }
   if (sessionState === 'before') {
     throw new Error(`Check-out is only available after the meeting starts at ${startLabel}.`);
@@ -1966,8 +2090,7 @@ export async function submitAbsence(input: {
   if (!cleanName) throw new Error('Please select or enter a member name.');
   if (!input.date) throw new Error('Please choose a meeting date.');
   if (!input.allowAnyDate && !isMeetingDay(input.date, schedule)) {
-    const daysLong = formatMeetingDays(schedule.meetingDays, true);
-    throw new Error(`Meetings are only held on ${daysLong}. Please choose a scheduled meeting day.`);
+    throw new Error(formatNoMeetingMessage(input.date, schedule));
   }
 
   const memberKey = input.memberKey?.trim() || slugifyMemberKey(cleanName);

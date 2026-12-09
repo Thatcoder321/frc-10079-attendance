@@ -20,10 +20,11 @@ import { useSchedule } from '../context/ScheduleContext';
 import {
   formatDisplayDate,
   formatDuration,
-  formatMeetingDays,
+  formatMeetingDayWindowLabel,
   formatMeetingScheduleLabel,
   formatTime,
   formatTimeHHMM,
+  getMeetingDayConfig,
   getMeetingSessionState,
   getMeetingWindow,
   getNextMeetingDateKey,
@@ -241,11 +242,11 @@ export function CheckInPage() {
     cappedNowMs
   );
 
-  const startLabel = formatTimeHHMM(schedule.startTime);
-  const endLabel = formatTimeHHMM(schedule.endTime);
-  const forceLabel = formatTimeHHMM(schedule.forceSignOutTime);
-  const daysLong = formatMeetingDays(schedule.meetingDays, true);
-  const scheduleLabel = formatMeetingScheduleLabel(schedule);
+  const todayConfig = useMemo(() => getMeetingDayConfig(todayKey, schedule), [schedule, todayKey]);
+  const startLabel = formatTimeHHMM(todayConfig.startTime);
+  const endLabel = formatTimeHHMM(todayConfig.endTime);
+  const forceLabel = formatTimeHHMM(todayConfig.forceSignOutTime);
+  const scheduleLabel = formatMeetingScheduleLabel(schedule, todayKey);
 
   const getActiveCode = () => {
     return verifyMode === 'qr' ? scannedToken : pinCode;
@@ -379,11 +380,13 @@ export function CheckInPage() {
           ? `Sign-Out Window · Until ${forceLabel}`
           : sessionState === 'ended'
             ? 'Force Sign-Out Complete'
-            : 'No Meeting Today';
+            : todayConfig.label || 'No Meeting Today';
+
+  const todayWindowLabel = formatMeetingDayWindowLabel(todayKey, schedule);
 
   const scheduleNotice =
     sessionState === 'no-meeting'
-      ? `No meeting scheduled today. Build meetings are held on ${daysLong} from ${startLabel} to ${endLabel}. Next meeting: ${nextMeetingLabel}.`
+      ? `${todayConfig.label ? `${todayConfig.label}: ` : ''}No meeting scheduled today. Regular schedule: ${scheduleLabel}. Next meeting: ${nextMeetingLabel}.`
       : sessionState === 'before'
         ? `Check-in opens at ${startLabel} today (counted until ${endLabel}; auto force sign-out runs at ${forceLabel}).`
         : sessionState === 'grace'
@@ -406,7 +409,9 @@ export function CheckInPage() {
             <div className="flex flex-wrap items-center gap-gutter-sm">
               <h1 id="session-heading" className="font-headline text-headline-lg text-on-surface">
                 {formatDisplayDate(todayKey)} ·{' '}
-                {sessionState === 'no-meeting' ? 'Off Day' : 'Build Meeting'}
+                {sessionState === 'no-meeting'
+                  ? todayConfig.label || 'Off Day'
+                  : todayConfig.label || 'Build Meeting'}
               </h1>
               {sessionState === 'active' ? (
                 <span
@@ -428,7 +433,9 @@ export function CheckInPage() {
             <p className="font-body text-body-sm text-on-surface-variant">
               {schedule.openAllDayOverride
                 ? `Open All Day Override: 12:00 AM – 11:59 PM · Code resets in ${midnightCountdown}`
-                : `Meetings: ${scheduleLabel} · Auto force sign-out at ${forceLabel} · Code resets in ${midnightCountdown}`}
+                : todayConfig.isMeeting
+                  ? `Today: ${todayWindowLabel} · Auto force sign-out at ${forceLabel} · Code resets in ${midnightCountdown}`
+                  : `${todayConfig.label ? `${todayConfig.label} · ` : ''}Regular: ${scheduleLabel} · Code resets in ${midnightCountdown}`}
             </p>
           </div>
         </section>

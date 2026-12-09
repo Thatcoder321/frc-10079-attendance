@@ -38,11 +38,13 @@ import {
 import {
   formatDisplayDate,
   formatDuration,
+  formatMeetingDayWindowLabel,
   formatMeetingScheduleLabel,
   formatShortDate,
   formatSpacedPin,
   formatTime,
   formatTimeHHMM,
+  getMeetingDayConfig,
   getMeetingWindow,
   getTimeUntilMidnight,
   isAttendanceLate,
@@ -234,10 +236,16 @@ export function AdminDashboardPage() {
     return () => window.clearInterval(id);
   }, []);
 
-  const startLabel = formatTimeHHMM(schedule.startTime);
-  const endLabel = formatTimeHHMM(schedule.endTime);
-  const forceLabel = formatTimeHHMM(schedule.forceSignOutTime);
-  const scheduleLabel = formatMeetingScheduleLabel(schedule);
+  const todayConfig = useMemo(() => getMeetingDayConfig(todayKey, schedule), [schedule, todayKey]);
+  const selectedConfig = useMemo(
+    () => getMeetingDayConfig(selectedDate, schedule),
+    [schedule, selectedDate]
+  );
+  const todayEndLabel = formatTimeHHMM(todayConfig.endTime);
+  const todayForceLabel = formatTimeHHMM(todayConfig.forceSignOutTime);
+  const endLabel = formatTimeHHMM(selectedConfig.endTime);
+  const forceLabel = formatTimeHHMM(selectedConfig.forceSignOutTime);
+  const scheduleLabel = formatMeetingScheduleLabel(schedule, todayKey);
 
   // Persist force sign-outs to Firestore/Demo store automatically
   useEffect(() => {
@@ -871,7 +879,9 @@ export function AdminDashboardPage() {
                 <p className="font-body text-body-sm text-on-surface-variant">
                   {schedule.openAllDayOverride
                     ? `Open All Day Override (12:00 AM – 11:59 PM) · Regular: ${scheduleLabel}`
-                    : `${scheduleLabel} · Auto force sign-out at ${forceLabel} (time capped at ${endLabel}).`}
+                    : todayConfig.isMeeting
+                      ? `${todayConfig.label ? `${todayConfig.label} · ` : ''}Today: ${formatMeetingDayWindowLabel(todayKey, schedule)} · Auto force sign-out at ${todayForceLabel} (time capped at ${todayEndLabel}).`
+                      : `${todayConfig.label ? `${todayConfig.label} · ` : ''}No meeting scheduled today · Regular: ${scheduleLabel}.`}
                 </p>
               </div>
               <span className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-surface-canvas border border-outline text-on-surface-variant">
@@ -907,7 +917,9 @@ export function AdminDashboardPage() {
                   {formatDisplayDate(todayKey)} ·{' '}
                   {schedule.openAllDayOverride
                     ? 'Check-in window 12:00 AM – 11:59 PM (Override)'
-                    : `Check-in window ${startLabel} – ${endLabel}`}
+                    : todayConfig.isMeeting
+                      ? `Check-in window ${formatTimeHHMM(todayConfig.startTime)} – ${todayEndLabel}`
+                      : todayConfig.label || 'No meeting scheduled today'}
                 </span>
               </div>
             </div>

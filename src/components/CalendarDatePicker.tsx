@@ -7,10 +7,12 @@ import {
 import { createPortal } from 'react-dom';
 import {
   formatPickerDateLabel,
+  formatTimeHHMM,
+  getActiveWeekdaySetForDate,
   getLocalDateKey,
+  getMeetingDayConfig,
   getUpcomingMeetingDateKey,
   isMeetingDay,
-  normalizeMeetingDays,
   shiftDateKey,
 } from '../lib/dateUtils';
 import { useAnchoredDialog } from '../lib/useAnchoredDialog';
@@ -87,10 +89,11 @@ export function CalendarDatePicker({
     });
 
   const todayKey = getLocalDateKey();
-  const meetingDaysSet = useMemo(
-    () => (schedule ? new Set(normalizeMeetingDays(schedule.meetingDays)) : null),
-    [schedule]
-  );
+  const meetingDaysSet = useMemo(() => {
+    if (!schedule) return null;
+    const monthMidDate = `${viewState.year}-${String(viewState.month + 1).padStart(2, '0')}-15`;
+    return getActiveWeekdaySetForDate(monthMidDate, schedule);
+  }, [schedule, viewState.month, viewState.year]);
 
   const monthTitle = useMemo(() => {
     return new Date(viewState.year, viewState.month, 1, 12, 0, 0).toLocaleDateString('en-US', {
@@ -112,10 +115,20 @@ export function CalendarDatePicker({
       const dateKey = getLocalDateKey(cellDate);
       const weekday = cellDate.getDay();
       const inCurrentMonth = cellDate.getMonth() === viewState.month;
-      const isMeeting = meetingDaysSet ? meetingDaysSet.has(weekday) : false;
+      const config = schedule ? getMeetingDayConfig(dateKey, schedule) : null;
+      const isMeeting = Boolean(config?.isMeeting);
       const disabled = Boolean(
         disableNonMeetingDays && schedule && !isMeetingDay(dateKey, schedule)
       );
+      const baseLabel = cellDate.toLocaleDateString('en-US', {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+        year: 'numeric',
+      });
+      const detailLabel = config?.isMeeting
+        ? `${config.label ? `${config.label} · ` : ''}${formatTimeHHMM(config.startTime)} – ${formatTimeHHMM(config.endTime)}`
+        : config?.label;
 
       result.push({
         dateKey,
@@ -126,16 +139,11 @@ export function CalendarDatePicker({
         isSelected: dateKey === value,
         isMeeting,
         disabled,
-        fullLabel: cellDate.toLocaleDateString('en-US', {
-          weekday: 'long',
-          month: 'long',
-          day: 'numeric',
-          year: 'numeric',
-        }),
+        fullLabel: detailLabel ? `${baseLabel} (${detailLabel})` : baseLabel,
       });
     }
     return result;
-  }, [disableNonMeetingDays, meetingDaysSet, schedule, todayKey, value, viewState.month, viewState.year]);
+  }, [disableNonMeetingDays, schedule, todayKey, value, viewState.month, viewState.year]);
 
   const goPrevMonth = () => {
     setViewState((prev) =>
