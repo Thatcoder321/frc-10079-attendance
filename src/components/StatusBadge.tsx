@@ -120,7 +120,17 @@ export function StatusBadge({
   );
 }
 
-export function AbsenceStatusBadge({ reason }: { reason: string }) {
+export function AbsenceStatusBadge({
+  reason,
+  reportType,
+}: {
+  reason: string;
+  reportType?: AbsenceReportType;
+}) {
+  if (isTardyRecord({ reportType })) {
+    return null;
+  }
+
   const { classification } = parseAbsenceClassification(reason);
 
   if (classification === 'unexcused') {

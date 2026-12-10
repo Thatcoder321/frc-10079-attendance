@@ -134,6 +134,7 @@ const DEFAULT_DATE_OVERRIDES: DateScheduleOverride[] = [
 const ABSENCE_ID_PATTERN = /^[A-Za-z0-9_-]{6,160}$/;
 const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_HHMM_PATTERN = /^\d{1,2}:\d{2}$/;
+const DEFAULT_TARDY_REASON = 'No reason provided';
 const ABSENCE_FRESHNESS_PAST_MS = 5 * 60 * 1000;
 const ABSENCE_FRESHNESS_FUTURE_MS = 60 * 1000;
 const NOTIFIED_ABSENCE_TTL_MS = 15 * 60 * 1000;
@@ -564,13 +565,14 @@ async function fetchAbsencesForDate(projectId: string, targetDate: string): Prom
         f.reportType?.stringValue?.trim() === 'tardy' ? 'tardy' : 'absence';
       const expectedArrivalTime =
         reportType === 'tardy' ? normalizeArrivalTime(f.expectedArrivalTime?.stringValue) : '';
+      const defaultReason = reportType === 'tardy' ? DEFAULT_TARDY_REASON : 'Other';
       return {
         id: doc.name.split('/').pop() ?? doc.name,
         date: f.date?.stringValue?.trim() ?? '',
         memberName: f.memberName?.stringValue?.trim() ?? '',
         reportType,
         expectedArrivalTime,
-        reason: f.reason?.stringValue?.trim() ?? 'Other',
+        reason: f.reason?.stringValue?.trim() || defaultReason,
         note: f.note?.stringValue?.trim() ?? '',
         createdAt: Number(f.createdAt?.integerValue ?? '0') || 0,
       };
@@ -688,7 +690,11 @@ function buildDigestContent(
             <td style="padding: 10px 12px; border-bottom: 1px solid #E5E7EB; color: ${
               item.reportType === 'tardy' ? '#92400E' : '#374151'
             }; font-weight: 600;">${escapeHtml(formatNoticeTypeLabel(item))}</td>
-            <td style="padding: 10px 12px; border-bottom: 1px solid #E5E7EB; color: #0A0A0A;">${escapeHtml(item.reason)}</td>
+            <td style="padding: 10px 12px; border-bottom: 1px solid #E5E7EB; color: ${
+              item.reportType === 'tardy' && item.reason === DEFAULT_TARDY_REASON
+                ? '#5F6368'
+                : '#0A0A0A'
+            };">${escapeHtml(item.reason)}</td>
             <td style="padding: 10px 12px; border-bottom: 1px solid #E5E7EB; color: #5F6368;">${item.note ? escapeHtml(item.note) : '—'}</td>
           </tr>`
           )
@@ -959,7 +965,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     f.reportType?.stringValue?.trim() === 'tardy' ? 'tardy' : 'absence';
   const expectedArrivalTime =
     reportType === 'tardy' ? normalizeArrivalTime(f.expectedArrivalTime?.stringValue) : '';
-  const reason = f.reason?.stringValue?.trim() ?? '';
+  const rawReason = f.reason?.stringValue?.trim() ?? '';
+  const reason = rawReason || (reportType === 'tardy' ? DEFAULT_TARDY_REASON : '');
   const note = f.note?.stringValue?.trim() ?? '';
   const createdAt =
     Number(f.createdAt?.integerValue ?? f.createdAt?.doubleValue ?? '0') || 0;
@@ -1081,7 +1088,11 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         }
         <tr>
           <td style="padding: 8px 0; color: #5F6368;">Reason</td>
-          <td style="padding: 8px 0; font-weight: 600;">${escapeHtml(reason)}</td>
+          <td style="padding: 8px 0; ${
+            isTardy && reason === DEFAULT_TARDY_REASON
+              ? 'color: #5F6368; font-weight: 400;'
+              : 'font-weight: 600;'
+          }">${escapeHtml(reason)}</td>
         </tr>
         ${
           note

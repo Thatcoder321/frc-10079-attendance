@@ -24,6 +24,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  DEFAULT_TARDY_REASON,
   DEFAULT_MEETING_SCHEDULE,
   formatDisplayDate,
   formatMeetingDays,
@@ -38,6 +39,7 @@ import {
   getMeetingWindow,
   getNextMeetingDateKey,
   isMeetingDay,
+  isTardyRecord,
   minutesToHHMM,
   normalizeMeetingDays,
   parseAbsenceClassification,
@@ -2130,6 +2132,9 @@ export async function submitAbsence(input: {
   const memberKey = input.memberKey?.trim() || slugifyMemberKey(cleanName);
   const now = Date.now();
   const id = `${input.date}_${memberKey}_${now}`;
+  const trimmedReason = input.reason.trim();
+  const resolvedReason =
+    trimmedReason || (reportType === 'tardy' ? DEFAULT_TARDY_REASON : 'Other');
 
   const absence: AbsenceRecord = {
     id,
@@ -2139,7 +2144,7 @@ export async function submitAbsence(input: {
     subteam: input.subteam || 'Member',
     reportType,
     ...(normalizedArrivalTime ? { expectedArrivalTime: normalizedArrivalTime } : {}),
-    reason: input.reason || 'Other',
+    reason: resolvedReason,
     note: input.note.trim(),
     createdAt: now,
   };
@@ -2179,6 +2184,7 @@ export async function cancelAbsence(absenceId: string): Promise<void> {
 }
 
 export async function excuseAbsence(absence: AbsenceRecord, adminEmail: string): Promise<void> {
+  if (isTardyRecord(absence)) return;
   const { classification, cleanReason } = parseAbsenceClassification(absence.reason);
   if (classification === 'excused') return;
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AbsenceExcuseButton } from './AbsenceExcuseButton';
+import { CompetitionEligibilityCard } from './CompetitionEligibilityCard';
 import { RosterPickerDialog } from './RosterPickerDialog';
 import {
   AbsenceStatusBadge,
@@ -12,9 +13,11 @@ import {
   deleteAttendanceRecord,
   formatMethodLabel,
   normalizeAttendanceRecord,
+  subscribeAllAttendance,
   subscribeAttendanceForMember,
 } from '../lib/attendanceService';
 import {
+  formatAbsenceReasonText,
   formatDisplayDate,
   formatDuration,
   formatPickerDateLabel,
@@ -25,9 +28,12 @@ import {
   getMeetingWindow,
   isAttendanceLate,
   isTardyRecord,
-  parseAbsenceClassification,
 } from '../lib/dateUtils';
-import { formatMinutesLabel, getRecordDurationMinutes } from '../lib/memberStats';
+import {
+  computeCompetitionEligibility,
+  formatMinutesLabel,
+  getRecordDurationMinutes,
+} from '../lib/memberStats';
 import type {
   AbsenceRecord,
   AttendanceRecord,
@@ -70,6 +76,8 @@ export function MemberSummarySection({
 }: MemberSummarySectionProps) {
   const [rawRecords, setRawRecords] = useState<AttendanceRecord[]>([]);
   const [loadingRecords, setLoadingRecords] = useState(false);
+  const [allAttendance, setAllAttendance] = useState<AttendanceRecord[]>([]);
+  const [allAttendanceLoaded, setAllAttendanceLoaded] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const [meetingsExpanded, setMeetingsExpanded] = useState(true);
@@ -100,6 +108,18 @@ export function MemberSummarySection({
     });
     return unsub;
   }, [selectedMemberKey]);
+
+  useEffect(() => {
+    if (!expanded) {
+      return;
+    }
+    setAllAttendanceLoaded(false);
+    const unsub = subscribeAllAttendance((list) => {
+      setAllAttendance(list);
+      setAllAttendanceLoaded(true);
+    });
+    return unsub;
+  }, [expanded]);
 
   const endLabel = formatTimeHHMM(schedule.endTime);
   const forceLabel = formatTimeHHMM(schedule.forceSignOutTime);
@@ -147,6 +167,17 @@ export function MemberSummarySection({
     attendedRecords[0]?.memberName ||
     memberAbsences[0]?.memberName ||
     '';
+
+  const competitionEligibility = useMemo(() => {
+    if (!selectedMemberKey || !allAttendanceLoaded) return null;
+    return computeCompetitionEligibility({
+      memberKey: selectedMemberKey,
+      allAttendanceRecords: allAttendance,
+      schedule,
+      todayKey,
+      nowMs,
+    });
+  }, [allAttendance, allAttendanceLoaded, nowMs, schedule, selectedMemberKey, todayKey]);
 
   const fullName =
     rosterMember?.fullName && rosterMember.fullName !== displayName
@@ -422,6 +453,20 @@ export function MemberSummarySection({
               </span>
             </article>
           </div>
+
+          {/* Competition Eligibility (24 meetings Dec 1 – Feb 14, 50% minimum) */}
+          {competitionEligibility ? (
+            <CompetitionEligibilityCard
+              eligibility={competitionEligibility}
+              memberName={displayName}
+              viewer="admin"
+              surface="canvas"
+            />
+          ) : (
+            <div className="bg-surface-canvas border border-outline rounded-md p-gutter-md font-body text-body-sm text-on-surface-variant">
+              Loading Dec 1 – Feb 14 competition attendance progress...
+            </div>
+          )}
 
           {/* Searchable Attended Meetings List */}
           <div className="border border-outline rounded-lg overflow-hidden flex flex-col">
@@ -721,9 +766,10 @@ export function MemberSummarySection({
                 {filteredAbsences.map((item) => {
                   const isPast = item.date < todayKey;
                   const isToday = item.date === todayKey;
-                  const { cleanReason } = parseAbsenceClassification(item.reason);
+                  const reasonText = formatAbsenceReasonText(item);
                   const lateAttendance = attendedByDate.get(item.date);
-                  const noticeWord = isTardyRecord(item) ? 'tardy' : 'absence';
+                  const isTardy = isTardyRecord(item);
+                  const noticeWord = isTardy ? 'tardy' : 'absence';
                   return (
                     <li
                       key={item.id}
@@ -743,7 +789,7 @@ export function MemberSummarySection({
                             reportType={item.reportType}
                             expectedArrivalTime={item.expectedArrivalTime}
                           />
-                          <AbsenceStatusBadge reason={item.reason} />
+                          <AbsenceStatusBadge reason={item.reason} reportType={item.reportType} />
                           {lateAttendance && (
                             <LateArrivalBadge enteredAt={lateAttendance.enteredAt} />
                           )}
@@ -760,8 +806,8 @@ export function MemberSummarySection({
                           </span>
                         </div>
                         <span className="font-body text-body-sm text-on-surface-variant">
-                          {item.note ? `${cleanReason} · ${item.note}` : cleanReason}
-                          {item.excusedAt ? ' (Excused by admin)' : ''}
+                          {reasonText}
+                          {!isTardy && item.excusedAt ? ' (Excused by admin)' : ''}
                         </span>
                       </div>
 

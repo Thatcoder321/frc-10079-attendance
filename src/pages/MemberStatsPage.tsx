@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { CompetitionEligibilityCard } from '../components/CompetitionEligibilityCard';
 import {
   AbsenceStatusBadge,
   AbsenceTypeBadge,
@@ -16,6 +17,8 @@ import {
   subscribeMembers,
 } from '../lib/attendanceService';
 import {
+  DEFAULT_TARDY_REASON,
+  formatAbsenceReasonText,
   formatDisplayDate,
   formatMeetingScheduleLabel,
   formatPickerDateLabel,
@@ -25,7 +28,6 @@ import {
   getAbsenceReportLabel,
   isAttendanceLate,
   isTardyRecord,
-  parseAbsenceClassification,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import {
@@ -90,6 +92,9 @@ function renderTimelineBadge(
     entry.state === 'unexcused-absence' ||
     entry.state === 'reported-absence'
   ) {
+    if (isTardyRecord(entry.absence)) {
+      return <StatusBadge status="absent" labelOverride="Tardy Reported" />;
+    }
     return <AbsenceStatusBadge reason={entry.absence?.reason ?? ''} />;
   }
   return (
@@ -128,11 +133,15 @@ function getTimelineDetailsText(
   }
 
   if (entry.absence) {
-    const { cleanReason } = parseAbsenceClassification(entry.absence.reason);
-    const prefix = isTardyRecord(entry.absence)
-      ? `${getAbsenceReportLabel(entry.absence)}${cleanReason ? ` · ${cleanReason}` : ''}`
-      : cleanReason || 'Absence reported';
-    return entry.absence.note ? `${prefix} · ${entry.absence.note}` : prefix;
+    const reasonText = formatAbsenceReasonText(entry.absence);
+    if (isTardyRecord(entry.absence)) {
+      const parts = [getAbsenceReportLabel(entry.absence)];
+      if (reasonText && reasonText !== DEFAULT_TARDY_REASON) {
+        parts.push(reasonText);
+      }
+      return parts.join(' · ');
+    }
+    return reasonText;
   }
 
   return 'No check-in or absence logged';
@@ -599,7 +608,7 @@ export function MemberStatsPage() {
                         overview.tardiesCount > 0
                           ? `${overview.tardiesCount} ${
                               overview.tardiesCount === 1 ? 'tardy' : 'tardies'
-                            } (${overview.excusedTardiesCount} excused, ${overview.unexcusedTardiesCount} unexcused)`
+                            }`
                           : null,
                       ]
                         .filter(Boolean)
@@ -607,6 +616,16 @@ export function MemberStatsPage() {
                 </span>
               </article>
             </section>
+          )}
+
+          {/* Competition Eligibility (24 meetings Dec 1 – Feb 14, 50% minimum) */}
+          {overview && (
+            <CompetitionEligibilityCard
+              eligibility={overview.competition}
+              memberName={displayName}
+              viewer="member"
+              surface="card"
+            />
           )}
 
           {/* Meeting-by-Meeting Breakdown */}
@@ -1048,7 +1067,7 @@ export function MemberStatsPage() {
                     {filteredAbsences.map((item) => {
                       const isPast = item.date < todayKey;
                       const isToday = item.date === todayKey;
-                      const { cleanReason } = parseAbsenceClassification(item.reason);
+                      const reasonText = formatAbsenceReasonText(item);
                       const noticeWord = isTardyRecord(item) ? 'tardy' : 'absence';
                       const lateAttendance =
                         overview.timeline.find((e) => e.date === item.date)?.record ?? null;
@@ -1066,7 +1085,7 @@ export function MemberStatsPage() {
                                 reportType={item.reportType}
                                 expectedArrivalTime={item.expectedArrivalTime}
                               />
-                              <AbsenceStatusBadge reason={item.reason} />
+                              <AbsenceStatusBadge reason={item.reason} reportType={item.reportType} />
                               {lateAttendance && (
                                 <LateArrivalBadge enteredAt={lateAttendance.enteredAt} />
                               )}
@@ -1083,7 +1102,7 @@ export function MemberStatsPage() {
                               </span>
                             </div>
                             <span className="font-body text-body-sm text-on-surface-variant">
-                              {item.note ? `${cleanReason} · ${item.note}` : cleanReason}
+                              {reasonText}
                             </span>
                           </div>
 

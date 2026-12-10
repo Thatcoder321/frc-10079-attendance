@@ -15,6 +15,7 @@ import {
 } from '../lib/attendanceService';
 import { useSchedule } from '../context/ScheduleContext';
 import {
+  formatAbsenceReasonText,
   formatMeetingDayWindowLabel,
   formatMeetingDays,
   formatMeetingScheduleLabel,
@@ -28,7 +29,6 @@ import {
   isMeetingDay,
   isTardyRecord,
   minutesToHHMM,
-  parseAbsenceClassification,
   timeToMinutes,
   useCurrentDateKey,
 } from '../lib/dateUtils';
@@ -133,6 +133,7 @@ export function ReportAbsencePage() {
   const [meetingDate, setMeetingDate] = useState(upcomingMeetingKey);
   const [expectedArrivalTime, setExpectedArrivalTime] = useState('');
   const [reason, setReason] = useState('');
+  const [tardyReason, setTardyReason] = useState('');
   const [note, setNote] = useState('');
 
   const activeReferenceDate = meetingDate || upcomingMeetingKey;
@@ -429,13 +430,10 @@ export function ReportAbsencePage() {
       }
     }
 
-    if (!reason) {
+    if (reportType === 'absence' && !reason) {
       setFeedback({
         type: 'error',
-        message:
-          reportType === 'tardy'
-            ? 'Please select a reason for your tardy.'
-            : 'Please select a reason for your absence.',
+        message: 'Please select a reason for your absence.',
       });
       return;
     }
@@ -462,13 +460,15 @@ export function ReportAbsencePage() {
     try {
       const submittedType = reportType;
       const submittedArrival = submittedType === 'tardy' ? expectedArrivalTime : '';
+      const submittedReason = submittedType === 'tardy' ? tardyReason.trim() : reason;
+      const submittedNote = submittedType === 'tardy' ? '' : note;
       const createdAbsence = await submitAbsence({
         date: meetingDate,
         memberKey: resolvedMember.key,
         memberName: resolvedMember.name,
         subteam: '',
-        reason,
-        note,
+        reason: submittedReason,
+        note: submittedNote,
         reportType: submittedType,
         ...(submittedArrival ? { expectedArrivalTime: submittedArrival } : {}),
         schedule,
@@ -509,8 +509,12 @@ export function ReportAbsencePage() {
         emailSummarySuffix = ', included in the meeting’s mentor notice summary email.';
       }
 
-      setNote('');
-      setExpectedArrivalTime('');
+      if (submittedType === 'tardy') {
+        setTardyReason('');
+        setExpectedArrivalTime('');
+      } else {
+        setNote('');
+      }
       setFeedback({
         type: 'success',
         message:
@@ -844,68 +848,94 @@ export function ReportAbsencePage() {
               </div>
             )}
 
-            {/* Reason Options (Excused & Unexcused) */}
-            <fieldset className="flex flex-col gap-gutter-md">
-              <legend className="font-label text-label-md text-on-surface mb-gutter-xs">Reason</legend>
+            {reportType === 'tardy' ? (
+              /* Free-text Optional Reason for Tardy (no Excused/Unexcused distinction) */
+              <div className="flex flex-col gap-gutter-xs w-full">
+                <label
+                  htmlFor="tardy-reason-input"
+                  className="font-label text-label-md text-on-surface"
+                >
+                  Reason (Optional)
+                </label>
+                <span id="tardy-reason-hint" className="font-body text-body-sm text-on-surface-variant">
+                  Optional — type a reason if you’d like mentors to know why you’ll be arriving late.
+                </span>
+                <textarea
+                  id="tardy-reason-input"
+                  name="tardyReason"
+                  rows={3}
+                  value={tardyReason}
+                  onChange={(e) => {
+                    setTardyReason(e.target.value);
+                    setFeedback(null);
+                  }}
+                  aria-describedby="tardy-reason-hint"
+                  placeholder="e.g., bus schedule, tutoring until 4:00 PM, traffic..."
+                  className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-body-lg sm:text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change resize-y"
+                />
+              </div>
+            ) : (
+              <>
+                {/* Reason Options (Excused & Unexcused) */}
+                <fieldset className="flex flex-col gap-gutter-md">
+                  <legend className="font-label text-label-md text-on-surface mb-gutter-xs">Reason</legend>
 
-              {REASON_GROUPS.map((group) => (
-                <div key={group.title} className="flex flex-col gap-gutter-xs">
-                  <div className="flex items-center gap-gutter-xs">
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full font-label text-label-sm ${group.badgeClass}`}
-                    >
-                      {group.title}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-xs">
-                    {group.options.map((option) => {
-                      const active = reason === option.value;
-                      return (
-                        <button
-                          key={option.value}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => {
-                            setReason(option.value);
-                            setFeedback(null);
-                          }}
-                          className={`p-3 rounded-md border text-left flex flex-col gap-0.5 transition-colors duration-state-change ${
-                            active
-                              ? 'bg-primary-container border-primary text-on-primary-container'
-                              : 'bg-surface border-outline hover:border-outline-strong text-on-surface'
-                          }`}
+                  {REASON_GROUPS.map((group) => (
+                    <div key={group.title} className="flex flex-col gap-gutter-xs">
+                      <div className="flex items-center gap-gutter-xs">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full font-label text-label-sm ${group.badgeClass}`}
                         >
-                          <span className="font-label text-label-md">{option.label}</span>
-                          {option.description && (
-                            <span className="font-body text-body-sm opacity-85">
-                              {option.description}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </fieldset>
+                          {group.title}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-xs">
+                        {group.options.map((option) => {
+                          const active = reason === option.value;
+                          return (
+                            <button
+                              key={option.value}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => {
+                                setReason(option.value);
+                                setFeedback(null);
+                              }}
+                              className={`p-3 rounded-md border text-left flex flex-col gap-0.5 transition-colors duration-state-change ${
+                                active
+                                  ? 'bg-primary-container border-primary text-on-primary-container'
+                                  : 'bg-surface border-outline hover:border-outline-strong text-on-surface'
+                              }`}
+                            >
+                              <span className="font-label text-label-md">{option.label}</span>
+                              {option.description && (
+                                <span className="font-body text-body-sm opacity-85">
+                                  {option.description}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </fieldset>
 
-            {/* Optional Note Textarea */}
-            <label className="flex flex-col gap-gutter-xs w-full">
-              <span className="font-label text-label-md text-on-surface">Optional Note</span>
-              <textarea
-                id="absence-note-input"
-                name="note"
-                rows={3}
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder={
-                  reportType === 'tardy'
-                    ? 'Add any context for your lead (e.g., bus schedule, tutoring until 4:00 PM)...'
-                    : 'Add any context for your subteam lead (e.g., covering CAD handoff, out of town)...'
-                }
-                className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change resize-y"
-              />
-            </label>
+                {/* Optional Note Textarea */}
+                <label className="flex flex-col gap-gutter-xs w-full">
+                  <span className="font-label text-label-md text-on-surface">Optional Note</span>
+                  <textarea
+                    id="absence-note-input"
+                    name="note"
+                    rows={3}
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="Add any context for your subteam lead (e.g., covering CAD handoff, out of town)..."
+                    className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change resize-y"
+                  />
+                </label>
+              </>
+            )}
 
             {feedback && (
               <div
@@ -967,10 +997,11 @@ export function ReportAbsencePage() {
           ) : (
             <ul className="flex flex-col divide-y divide-outline">
               {upcomingAbsences.map((item) => {
-                const { cleanReason } = parseAbsenceClassification(item.reason);
+                const reasonText = formatAbsenceReasonText(item);
                 const lateAttendance = attendedByDate.get(item.date);
                 const dayLabel = getMeetingDayConfig(item.date, schedule).label || 'Build Meeting';
-                const noticeWord = isTardyRecord(item) ? 'tardy' : 'absence';
+                const isTardy = isTardyRecord(item);
+                const noticeWord = isTardy ? 'tardy' : 'absence';
                 return (
                 <li
                   key={item.id}
@@ -981,7 +1012,7 @@ export function ReportAbsencePage() {
                       {formatShortDate(item.date)} · {dayLabel}
                     </span>
                     <span className="font-body text-body-sm text-on-surface-variant">
-                      {item.note ? `${cleanReason} · ${item.note}` : cleanReason}
+                      {reasonText}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-gutter-sm">
@@ -989,7 +1020,7 @@ export function ReportAbsencePage() {
                       reportType={item.reportType}
                       expectedArrivalTime={item.expectedArrivalTime}
                     />
-                    <AbsenceStatusBadge reason={item.reason} />
+                    {!isTardy && <AbsenceStatusBadge reason={item.reason} />}
                     {lateAttendance && <LateArrivalBadge enteredAt={lateAttendance.enteredAt} />}
                     {!lateAttendance && (
                       <button
@@ -1084,9 +1115,17 @@ export function ReportAbsencePage() {
               )}
               <div className="flex justify-between gap-gutter-sm">
                 <span className="text-on-surface-variant shrink-0">Reason</span>
-                <span className="font-medium text-on-surface text-right">{reason}</span>
+                <span
+                  className={`text-right break-words min-w-0 ${
+                    reportType === 'tardy' && !tardyReason.trim()
+                      ? 'text-on-surface-variant'
+                      : 'font-medium text-on-surface'
+                  }`}
+                >
+                  {reportType === 'tardy' ? tardyReason.trim() || 'None provided' : reason}
+                </span>
               </div>
-              {note.trim() && (
+              {reportType === 'absence' && note.trim() && (
                 <div className="flex flex-col gap-0.5 pt-1 border-t border-outline mt-1">
                   <span className="text-on-surface-variant">Notes</span>
                   <span className="text-on-surface">{note.trim()}</span>

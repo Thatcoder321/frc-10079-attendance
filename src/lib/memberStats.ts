@@ -90,6 +90,34 @@ export interface MeetingTimelineEntry {
   absence: AbsenceRecord | null;
 }
 
+export const COMPETITION_WINDOW_START = '2026-12-01';
+export const COMPETITION_WINDOW_END = '2027-02-14';
+export const COMPETITION_WINDOW_TOTAL_MEETINGS = 24;
+export const COMPETITION_MIN_ATTENDANCE_RATE = 0.5;
+export const COMPETITION_REQUIRED_MEETINGS = Math.ceil(
+  COMPETITION_WINDOW_TOTAL_MEETINGS * COMPETITION_MIN_ATTENDANCE_RATE
+);
+
+export interface CompetitionEligibilityProgress {
+  windowStart: string;
+  windowEnd: string;
+  totalMeetings: number;
+  requiredMeetings: number;
+  requiredPercent: number;
+  attendedCount: number;
+  heldMeetingsCount: number;
+  remainingMeetingsCount: number;
+  seasonPercent: number;
+  pacePercent: number | null;
+  progressTowardCutPercent: number;
+  meetingsNeededForCut: number;
+  maxPossibleAttended: number;
+  maxPossiblePercent: number;
+  requirementMet: boolean;
+  canStillMakeCut: boolean;
+  windowEnded: boolean;
+}
+
 export interface MemberAttendanceOverview {
   heldDatedMeetingsCount: number;
   attendedDatedCount: number;
@@ -117,10 +145,95 @@ export interface MemberAttendanceOverview {
   tardiesCount: number;
   excusedAbsencesCount: number;
   unexcusedAbsencesCount: number;
-  excusedTardiesCount: number;
-  unexcusedTardiesCount: number;
   missedWithAbsenceCount: number;
+  competition: CompetitionEligibilityProgress;
   timeline: MeetingTimelineEntry[];
+}
+
+export function computeCompetitionEligibility(input: {
+  memberKey: string;
+  allAttendanceRecords: AttendanceRecord[];
+  schedule: MeetingSchedule;
+  todayKey: string;
+  nowMs: number;
+}): CompetitionEligibilityProgress {
+  const { memberKey, allAttendanceRecords, schedule, todayKey, nowMs } = input;
+  const windowTeamDateSet = new Set<string>();
+  const memberWindowDateSet = new Set<string>();
+
+  for (const raw of allAttendanceRecords) {
+    if (!raw.date || (raw.status !== 'in' && raw.status !== 'left')) continue;
+    if (raw.date < COMPETITION_WINDOW_START || raw.date > COMPETITION_WINDOW_END) continue;
+    if (raw.date <= todayKey) {
+      windowTeamDateSet.add(raw.date);
+      if (raw.memberKey === memberKey) {
+        memberWindowDateSet.add(raw.date);
+      }
+    }
+  }
+
+  const attendedCount = memberWindowDateSet.size;
+  const todayInWindow =
+    todayKey >= COMPETITION_WINDOW_START && todayKey <= COMPETITION_WINDOW_END;
+  const todayHasTeamLog = todayInWindow && windowTeamDateSet.has(todayKey);
+  const todayAttendedByMember = todayInWindow && memberWindowDateSet.has(todayKey);
+  const todaySessionEnded =
+    todayInWindow && getMeetingSessionState(todayKey, new Date(nowMs), schedule) === 'ended';
+
+  const excludeTodayAsElapsed = todayHasTeamLog && !todayAttendedByMember && !todaySessionEnded;
+  const elapsedCount = excludeTodayAsElapsed
+    ? Math.max(0, windowTeamDateSet.size - 1)
+    : windowTeamDateSet.size;
+
+  const windowEnded = todayKey > COMPETITION_WINDOW_END;
+  const heldMeetingsCount = windowEnded
+    ? COMPETITION_WINDOW_TOTAL_MEETINGS
+    : Math.min(COMPETITION_WINDOW_TOTAL_MEETINGS, elapsedCount);
+  const remainingMeetingsCount = windowEnded
+    ? 0
+    : Math.max(0, COMPETITION_WINDOW_TOTAL_MEETINGS - heldMeetingsCount);
+
+  const seasonPercent = Math.min(
+    100,
+    Math.round((attendedCount / COMPETITION_WINDOW_TOTAL_MEETINGS) * 100)
+  );
+  const pacePercent =
+    heldMeetingsCount > 0
+      ? Math.min(100, Math.round((attendedCount / heldMeetingsCount) * 100))
+      : null;
+  const progressTowardCutPercent = Math.min(
+    100,
+    Math.round((attendedCount / COMPETITION_REQUIRED_MEETINGS) * 100)
+  );
+  const meetingsNeededForCut = Math.max(0, COMPETITION_REQUIRED_MEETINGS - attendedCount);
+  const maxPossibleAttended = Math.max(
+    attendedCount,
+    Math.min(COMPETITION_WINDOW_TOTAL_MEETINGS, attendedCount + remainingMeetingsCount)
+  );
+  const maxPossiblePercent = Math.min(
+    100,
+    Math.round((maxPossibleAttended / COMPETITION_WINDOW_TOTAL_MEETINGS) * 100)
+  );
+
+  return {
+    windowStart: COMPETITION_WINDOW_START,
+    windowEnd: COMPETITION_WINDOW_END,
+    totalMeetings: COMPETITION_WINDOW_TOTAL_MEETINGS,
+    requiredMeetings: COMPETITION_REQUIRED_MEETINGS,
+    requiredPercent: Math.round(COMPETITION_MIN_ATTENDANCE_RATE * 100),
+    attendedCount,
+    heldMeetingsCount,
+    remainingMeetingsCount,
+    seasonPercent,
+    pacePercent,
+    progressTowardCutPercent,
+    meetingsNeededForCut,
+    maxPossibleAttended,
+    maxPossiblePercent,
+    requirementMet: attendedCount >= COMPETITION_REQUIRED_MEETINGS,
+    canStillMakeCut: maxPossibleAttended >= COMPETITION_REQUIRED_MEETINGS,
+    windowEnded,
+  };
 }
 
 export function computeMemberAttendanceOverview(input: {
@@ -263,8 +376,6 @@ export function computeMemberAttendanceOverview(input: {
   let tardiesCount = 0;
   let excusedAbsencesCount = 0;
   let unexcusedAbsencesCount = 0;
-  let excusedTardiesCount = 0;
-  let unexcusedTardiesCount = 0;
 
   for (const absence of memberAbsences) {
     if (absence.date < todayKey) {
@@ -272,13 +383,11 @@ export function computeMemberAttendanceOverview(input: {
     } else {
       upcomingAbsencesCount++;
     }
-    const { classification } = parseAbsenceClassification(absence.reason);
     if (isTardyRecord(absence)) {
       tardiesCount++;
-      if (classification === 'excused') excusedTardiesCount++;
-      else if (classification === 'unexcused') unexcusedTardiesCount++;
     } else {
       absencesOnlyCount++;
+      const { classification } = parseAbsenceClassification(absence.reason);
       if (classification === 'excused') excusedAbsencesCount++;
       else if (classification === 'unexcused') unexcusedAbsencesCount++;
     }
@@ -306,10 +415,14 @@ export function computeMemberAttendanceOverview(input: {
       }
     } else if (absence) {
       missedWithAbsenceCount++;
-      const { classification } = parseAbsenceClassification(absence.reason);
-      if (classification === 'excused') state = 'excused-absence';
-      else if (classification === 'unexcused') state = 'unexcused-absence';
-      else state = 'reported-absence';
+      if (isTardyRecord(absence)) {
+        state = 'reported-absence';
+      } else {
+        const { classification } = parseAbsenceClassification(absence.reason);
+        if (classification === 'excused') state = 'excused-absence';
+        else if (classification === 'unexcused') state = 'unexcused-absence';
+        else state = 'reported-absence';
+      }
     } else {
       state = 'missed';
     }
@@ -324,6 +437,14 @@ export function computeMemberAttendanceOverview(input: {
       durationMinutes,
       absence,
     };
+  });
+
+  const competition = computeCompetitionEligibility({
+    memberKey,
+    allAttendanceRecords,
+    schedule,
+    todayKey,
+    nowMs,
   });
 
   return {
@@ -353,9 +474,8 @@ export function computeMemberAttendanceOverview(input: {
     tardiesCount,
     excusedAbsencesCount,
     unexcusedAbsencesCount,
-    excusedTardiesCount,
-    unexcusedTardiesCount,
     missedWithAbsenceCount,
+    competition,
     timeline,
   };
 }

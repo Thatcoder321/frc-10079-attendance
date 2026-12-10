@@ -41,6 +41,7 @@ import {
   syncGoogleSheets,
 } from '../lib/attendanceService';
 import {
+  formatAbsenceReasonText,
   formatDisplayDate,
   formatDuration,
   formatMeetingDayWindowLabel,
@@ -54,7 +55,6 @@ import {
   getTimeUntilMidnight,
   isAttendanceLate,
   isTardyRecord,
-  parseAbsenceClassification,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import {
@@ -1610,8 +1610,9 @@ export function AdminDashboardPage() {
                   </tr>
                 ) : (
                   upcomingAbsences.map((item) => {
-                    const { cleanReason } = parseAbsenceClassification(item.reason);
-                    const noticeWord = isTardyRecord(item) ? 'tardy' : 'absence';
+                    const reasonText = formatAbsenceReasonText(item);
+                    const isTardy = isTardyRecord(item);
+                    const noticeWord = isTardy ? 'tardy' : 'absence';
                     const lateAttendance =
                       item.date === selectedDate
                         ? presentByMemberForSelectedDate.get(item.memberKey) ?? null
@@ -1650,8 +1651,8 @@ export function AdminDashboardPage() {
                       </td>
                       <td className="py-3.5 px-gutter-md">
                         <span className="font-body text-body-sm text-on-surface-variant">
-                          {item.note ? `${cleanReason} · ${item.note}` : cleanReason}
-                          {item.excusedAt ? ' (Excused by admin)' : ''}
+                          {reasonText}
+                          {!isTardy && item.excusedAt ? ' (Excused by admin)' : ''}
                         </span>
                       </td>
                       <td className="py-3.5 px-gutter-md sm:px-gutter-lg">
@@ -1661,7 +1662,7 @@ export function AdminDashboardPage() {
                               reportType={item.reportType}
                               expectedArrivalTime={item.expectedArrivalTime}
                             />
-                            <AbsenceStatusBadge reason={item.reason} />
+                            <AbsenceStatusBadge reason={item.reason} reportType={item.reportType} />
                             {lateAttendance && (
                               <LateArrivalBadge enteredAt={lateAttendance.enteredAt} />
                             )}

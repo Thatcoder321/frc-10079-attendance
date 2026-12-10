@@ -552,10 +552,28 @@ export function parseAbsenceClassification(reason: string): {
   return { classification: null, cleanReason: trimmed };
 }
 
+export const DEFAULT_TARDY_REASON = 'No reason provided';
+
 export function isTardyRecord(
   record: Pick<AbsenceRecord, 'reportType'> | null | undefined
 ): boolean {
   return record?.reportType === 'tardy';
+}
+
+export function formatAbsenceReasonText(
+  record: Pick<AbsenceRecord, 'reportType' | 'reason' | 'note'>
+): string {
+  const { cleanReason } = parseAbsenceClassification(record.reason);
+  const trimmedNote = record.note?.trim() ?? '';
+  if (isTardyRecord(record)) {
+    const hasCustomReason = Boolean(cleanReason && cleanReason !== DEFAULT_TARDY_REASON);
+    if (hasCustomReason && trimmedNote) return `${cleanReason} · ${trimmedNote}`;
+    if (hasCustomReason) return cleanReason;
+    if (trimmedNote) return trimmedNote;
+    return DEFAULT_TARDY_REASON;
+  }
+  const reasonText = cleanReason || 'Absence reported';
+  return trimmedNote ? `${reasonText} · ${trimmedNote}` : reasonText;
 }
 
 export function getAbsenceReportLabel(

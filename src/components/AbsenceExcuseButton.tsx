@@ -13,10 +13,15 @@ export function AbsenceExcuseButton({
   adminEmail = 'Admin',
 }: AbsenceExcuseButtonProps) {
   const [pending, setPending] = useState(false);
+  const isTardy = isTardyRecord(absence);
   const { classification } = parseAbsenceClassification(absence.reason);
-  const noticeWord = isTardyRecord(absence) ? 'tardy' : 'absence';
+  const noticeWord = isTardy ? 'tardy' : 'absence';
 
-  if (classification !== 'excused') {
+  if (isTardy && !absence.previousReason) {
+    return null;
+  }
+
+  if (!isTardy && classification !== 'excused') {
     return (
       <button
         type="button"
