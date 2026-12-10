@@ -980,6 +980,29 @@ function normalizeSchedule(raw?: Partial<MeetingSchedule> | null): MeetingSchedu
     raw.schedulePhases !== undefined ||
     raw.dateOverrides !== undefined;
 
+  const policyVersion =
+    typeof raw.forceSignOutPolicyVersion === 'number' ? raw.forceSignOutPolicyVersion : 1;
+  const rawForce =
+    typeof raw.forceSignOutTime === 'string' && HHMM_PATTERN.test(raw.forceSignOutTime)
+      ? raw.forceSignOutTime
+      : DEFAULT_MEETING_SCHEDULE.forceSignOutTime;
+  const forceSignOutTime =
+    policyVersion < 2 && rawForce === '18:00'
+      ? DEFAULT_MEETING_SCHEDULE.forceSignOutTime
+      : rawForce;
+
+  const rawDateOverrides = hasCalendarRules
+    ? sanitizeDateOverrides(raw.dateOverrides)
+    : [...(DEFAULT_MEETING_SCHEDULE.dateOverrides ?? [])];
+  const dateOverrides =
+    policyVersion < 2
+      ? rawDateOverrides.map((entry) =>
+          entry.date === '2027-01-09' && entry.forceSignOutTime === '17:30'
+            ? { ...entry, forceSignOutTime: '23:59' }
+            : entry
+        )
+      : rawDateOverrides;
+
   return {
     meetingDays: normalizeMeetingDays(raw.meetingDays),
     startTime:
@@ -990,10 +1013,8 @@ function normalizeSchedule(raw?: Partial<MeetingSchedule> | null): MeetingSchedu
       typeof raw.endTime === 'string' && HHMM_PATTERN.test(raw.endTime)
         ? raw.endTime
         : DEFAULT_MEETING_SCHEDULE.endTime,
-    forceSignOutTime:
-      typeof raw.forceSignOutTime === 'string' && HHMM_PATTERN.test(raw.forceSignOutTime)
-        ? raw.forceSignOutTime
-        : DEFAULT_MEETING_SCHEDULE.forceSignOutTime,
+    forceSignOutTime,
+    forceSignOutPolicyVersion: 2,
     openAllDayOverride: Boolean(raw.openAllDayOverride),
     noSchoolRanges: hasCalendarRules
       ? sanitizeNoSchoolRanges(raw.noSchoolRanges)
@@ -1001,9 +1022,7 @@ function normalizeSchedule(raw?: Partial<MeetingSchedule> | null): MeetingSchedu
     schedulePhases: hasCalendarRules
       ? sanitizeSchedulePhases(raw.schedulePhases)
       : [...(DEFAULT_MEETING_SCHEDULE.schedulePhases ?? [])],
-    dateOverrides: hasCalendarRules
-      ? sanitizeDateOverrides(raw.dateOverrides)
-      : [...(DEFAULT_MEETING_SCHEDULE.dateOverrides ?? [])],
+    dateOverrides,
     updatedAt: raw.updatedAt,
     updatedBy: raw.updatedBy,
   };
@@ -1055,6 +1074,7 @@ export async function saveSchedule(
     startTime: input.startTime,
     endTime: input.endTime,
     forceSignOutTime: input.forceSignOutTime,
+    forceSignOutPolicyVersion: input.forceSignOutPolicyVersion ?? 2,
     openAllDayOverride: Boolean(input.openAllDayOverride),
     noSchoolRanges: sanitizeNoSchoolRanges(
       input.noSchoolRanges ?? DEFAULT_MEETING_SCHEDULE.noSchoolRanges
@@ -1472,7 +1492,7 @@ function formatNoMeetingMessage(dateKey: string, schedule: MeetingSchedule): str
 
 export async function submitCheckIn(input: CheckActionInput): Promise<AttendanceRecord> {
   const schedule = input.schedule ?? DEFAULT_MEETING_SCHEDULE;
-  const sessionState = getMeetingSessionState(input.dateKey, new Date(), schedule);
+  const sessionState = getMeetingSessionState(input.dateKey, new Date(Date.now()), schedule);
   const dayConfig = getMeetingDayConfig(input.dateKey, schedule);
   const startLabel = formatTimeHHMM(dayConfig.startTime);
   const endLabel = formatTimeHHMM(dayConfig.endTime);
@@ -1581,7 +1601,7 @@ export async function submitCheckOut(input: {
   schedule?: MeetingSchedule;
 }): Promise<AttendanceRecord> {
   const schedule = input.schedule ?? DEFAULT_MEETING_SCHEDULE;
-  const sessionState = getMeetingSessionState(input.dateKey, new Date(), schedule);
+  const sessionState = getMeetingSessionState(input.dateKey, new Date(Date.now()), schedule);
   const dayConfig = getMeetingDayConfig(input.dateKey, schedule);
   const startLabel = formatTimeHHMM(dayConfig.startTime);
   const forceLabel = formatTimeHHMM(dayConfig.forceSignOutTime);
@@ -1606,6 +1626,7 @@ export async function submitCheckOut(input: {
   const now = Date.now();
   const { endMs } = getMeetingWindow(input.dateKey, schedule);
   const leftAt = Math.min(now, endMs);
+  const actualLeftAt = now >= endMs + 60_000 ? now : null;
 
   if (!isFirebaseConfigured || !db) {
     const store = readDemoStore();
@@ -1618,6 +1639,7 @@ export async function submitCheckOut(input: {
       ...existing,
       status: 'left',
       leftAt,
+      actualLeftAt,
       forceSignedOut: false,
       updatedAt: now,
     };
@@ -1643,6 +1665,7 @@ export async function submitCheckOut(input: {
     status: 'left',
     enteredAt: existingData.enteredAt ?? leftAt,
     leftAt,
+    ...(actualLeftAt !== null ? { actualLeftAt } : { actualLeftAt: null }),
     method: existingData.method ?? 'PIN',
     forceSignedOut: false,
     ...(existingData.arrivedLate ? { arrivedLate: true } : {}),
@@ -1674,6 +1697,7 @@ export async function adminCheckOutMember(
         ...store.attendance[docId],
         status: 'left',
         leftAt,
+        actualLeftAt: null,
         forceSignedOut: false,
         updatedAt: now,
       };
@@ -1688,6 +1712,7 @@ export async function adminCheckOutMember(
       ...record,
       status: 'left',
       leftAt,
+      actualLeftAt: null,
       forceSignedOut: false,
       updatedAt: now,
     },
@@ -1720,6 +1745,7 @@ export async function adminUpdateAttendanceTimes(input: {
     status,
     enteredAt: input.enteredAt,
     leftAt: input.leftAt,
+    actualLeftAt: null,
     durationMinutes,
     forceSignedOut: false,
     method: input.record.method ?? 'Admin',
@@ -1743,6 +1769,7 @@ export async function adminUpdateAttendanceTimes(input: {
       status: updatedRecord.status,
       enteredAt: updatedRecord.enteredAt,
       leftAt: updatedRecord.leftAt,
+      actualLeftAt: null,
       durationMinutes: updatedRecord.durationMinutes,
       method: updatedRecord.method,
       forceSignedOut: false,

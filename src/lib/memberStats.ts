@@ -4,6 +4,7 @@ import {
 } from '../data/preWebsiteAttendance';
 import {
   formatTime,
+  getLateSelfCheckOutAt,
   getMeetingSessionState,
   getMeetingWindow,
   isAttendanceLate,
@@ -142,6 +143,7 @@ export interface MemberAttendanceOverview {
   longestSession: { minutes: number; date: string } | null;
   averageCheckInLabel: string;
   forceSignedOutCount: number;
+  lateCheckOutCount: number;
   lateCount: number;
   lastAttendedDate: string;
   todayRecord: AttendanceRecord | null;
@@ -186,10 +188,12 @@ export function computeCompetitionEligibility(input: {
     todayKey >= COMPETITION_WINDOW_START && todayKey <= COMPETITION_WINDOW_END;
   const todayHasTeamLog = todayInWindow && windowTeamDateSet.has(todayKey);
   const todayAttendedByMember = todayInWindow && memberWindowDateSet.has(todayKey);
-  const todaySessionEnded =
-    todayInWindow && getMeetingSessionState(todayKey, new Date(nowMs), schedule) === 'ended';
+  const todaySessionState = todayInWindow
+    ? getMeetingSessionState(todayKey, new Date(nowMs), schedule)
+    : null;
+  const todayMeetingEnded = todaySessionState === 'grace' || todaySessionState === 'ended';
 
-  const excludeTodayAsElapsed = todayHasTeamLog && !todayAttendedByMember && !todaySessionEnded;
+  const excludeTodayAsElapsed = todayHasTeamLog && !todayAttendedByMember && !todayMeetingEnded;
   const elapsedCount = excludeTodayAsElapsed
     ? Math.max(0, windowTeamDateSet.size - 1)
     : windowTeamDateSet.size;
@@ -255,6 +259,7 @@ export interface TimedAttendanceTotals {
   timedMeetingsCount: number;
   averageMinutes: number | null;
   forceSignedOutCount: number;
+  lateCheckOutCount: number;
   longestSession: { minutes: number; date: string } | null;
   averageCheckInLabel: string;
 }
@@ -275,6 +280,7 @@ export function computeTimedAttendanceTotals(input: {
   let onSiteMinutes = 0;
   let onSiteTimedMeetingsCount = 0;
   let forceSignedOutCount = 0;
+  let lateCheckOutCount = 0;
   let longestSession: { minutes: number; date: string } | null = null;
   let checkInMinutesSum = 0;
   let checkInMinutesCount = 0;
@@ -283,6 +289,8 @@ export function computeTimedAttendanceTotals(input: {
     attendedDates.add(rec.date);
     if (rec.status === 'left' && rec.forceSignedOut) {
       forceSignedOutCount++;
+    } else if (getLateSelfCheckOutAt(rec, schedule)) {
+      lateCheckOutCount++;
     }
     const mins = getRecordDurationMinutes(rec, schedule, nowMs);
     if (mins !== null) {
@@ -331,6 +339,7 @@ export function computeTimedAttendanceTotals(input: {
     timedMeetingsCount,
     averageMinutes,
     forceSignedOutCount,
+    lateCheckOutCount,
     longestSession,
     averageCheckInLabel,
   };
@@ -396,6 +405,7 @@ export function computeMemberAttendanceOverview(input: {
     timedMeetingsCount,
     averageMinutes,
     forceSignedOutCount,
+    lateCheckOutCount,
     longestSession,
     averageCheckInLabel,
   } = computeTimedAttendanceTotals({
@@ -440,11 +450,13 @@ export function computeMemberAttendanceOverview(input: {
 
   let currentStreak = 0;
   let streakStartIdx = 0;
+  const todayStreakSessionState = getMeetingSessionState(todayKey, new Date(nowMs), schedule);
   if (
     teamMeetingDates.length > 0 &&
     teamMeetingDates[0] === todayKey &&
     !attendedByDate.has(todayKey) &&
-    getMeetingSessionState(todayKey, new Date(nowMs), schedule) !== 'ended'
+    todayStreakSessionState !== 'grace' &&
+    todayStreakSessionState !== 'ended'
   ) {
     streakStartIdx = 1;
   }
@@ -553,6 +565,7 @@ export function computeMemberAttendanceOverview(input: {
     longestSession,
     averageCheckInLabel,
     forceSignedOutCount,
+    lateCheckOutCount,
     lateCount,
     lastAttendedDate: attendedRecords[0]?.date ?? '',
     todayRecord,

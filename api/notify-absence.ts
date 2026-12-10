@@ -116,7 +116,7 @@ const DEFAULT_DATE_OVERRIDES: DateScheduleOverride[] = [
     isMeeting: true,
     startTime: '09:00',
     endTime: '17:00',
-    forceSignOutTime: '17:30',
+    forceSignOutTime: '23:59',
     label: 'FRC Kickoff',
   },
   {

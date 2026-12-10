@@ -28,6 +28,7 @@ import {
   formatTime,
   formatTimeHHMM,
   getAbsenceReportLabel,
+  getLateSelfCheckOutAt,
   isAttendanceLate,
   isTardyRecord,
   useCurrentDateKey,
@@ -49,7 +50,8 @@ type AbsenceFilter = 'all' | 'upcoming' | 'past';
 function renderTimelineBadge(
   entry: MeetingTimelineEntry,
   endTimeLabel: string,
-  forceSignOutTimeLabel: string
+  forceSignOutTimeLabel: string,
+  lateCheckOutAt: number | null
 ) {
   if (entry.state === 'in-building') {
     return <StatusBadge status="in" arrivedLate={entry.arrivedLate} compact />;
@@ -67,6 +69,18 @@ function renderTimelineBadge(
     );
   }
   if (entry.state === 'attended') {
+    if (lateCheckOutAt) {
+      return (
+        <StatusBadge
+          status="left"
+          lateCheckOutAt={lateCheckOutAt}
+          arrivedLate={entry.arrivedLate}
+          compact
+          endTimeLabel={endTimeLabel}
+          forceSignOutTimeLabel={forceSignOutTimeLabel}
+        />
+      );
+    }
     if (entry.arrivedLate) {
       return (
         <span
@@ -111,7 +125,9 @@ function renderTimelineBadge(
 
 function getTimelineDetailsText(
   entry: MeetingTimelineEntry,
-  forceLabel: string
+  endLabel: string,
+  forceLabel: string,
+  lateCheckOutAt: number | null
 ): string {
   if (entry.record) {
     const rec = entry.record;
@@ -119,7 +135,10 @@ function getTimelineDetailsText(
     const notes: string[] = [];
     if (baseMethod !== '—') notes.push(baseMethod);
     if (rec.status === 'left' && rec.forceSignedOut) {
-      notes.push(`Force sign-out (${forceLabel})`);
+      notes.push(`Did not sign out — forced at ${forceLabel} (capped at ${endLabel})`);
+    }
+    if (lateCheckOutAt) {
+      notes.push(`Signed out late at ${formatTime(lateCheckOutAt)} (capped at ${endLabel})`);
     }
     if (entry.arrivedLate) {
       notes.push(
@@ -278,6 +297,7 @@ export function MemberStatsPage() {
         (entry.arrivedLate ? ' late' : '') +
         (isTardyRecord(entry.absence) ? ' tardy' : '');
 
+      const lateCheckOutAt = getLateSelfCheckOutAt(entry.record, schedule);
       const searchable = [
         `#${entry.meetingNumber}`,
         entry.date,
@@ -285,14 +305,14 @@ export function MemberStatsPage() {
         formatDisplayDate(entry.date),
         formatPickerDateLabel(entry.date),
         statusWords,
-        getTimelineDetailsText(entry, forceLabel),
+        getTimelineDetailsText(entry, endLabel, forceLabel, lateCheckOutAt),
       ]
         .join(' ')
         .toLowerCase();
 
       return searchable.includes(q);
     });
-  }, [forceLabel, meetingFilter, meetingSearch, overview]);
+  }, [endLabel, forceLabel, meetingFilter, meetingSearch, overview, schedule]);
 
   const sortedMemberAbsences = useMemo(
     () => [...memberAbsences].sort((a, b) => b.date.localeCompare(a.date)),
@@ -446,9 +466,14 @@ export function MemberStatsPage() {
                       ? `Last attended ${formatDisplayDate(overview.lastAttendedDate)}`
                       : 'No website check-ins logged yet'}
                     {overview && overview.forceSignedOutCount > 0
-                      ? ` · ${overview.forceSignedOutCount} auto force ${
+                      ? ` · ${overview.forceSignedOutCount} unacknowledged force ${
                           overview.forceSignedOutCount === 1 ? 'sign-out' : 'sign-outs'
                         }`
+                      : ''}
+                    {overview && overview.lateCheckOutCount > 0
+                      ? ` · ${overview.lateCheckOutCount} late ${
+                          overview.lateCheckOutCount === 1 ? 'check-out' : 'check-outs'
+                        } past ${endLabel}`
                       : ''}
                   </p>
                 )}
@@ -773,6 +798,7 @@ export function MemberStatsPage() {
                       {filteredTimeline.map((entry) => {
                         const rec = entry.record;
                         const durationText = formatMinutesLabel(entry.durationMinutes);
+                        const lateCheckOutAt = getLateSelfCheckOutAt(rec, schedule);
 
                         return (
                           <li
@@ -799,7 +825,7 @@ export function MemberStatsPage() {
                                   {entry.date}
                                 </span>
                               </div>
-                              {renderTimelineBadge(entry, endLabel, forceLabel)}
+                              {renderTimelineBadge(entry, endLabel, forceLabel, lateCheckOutAt)}
                             </div>
 
                             <div className="grid grid-cols-3 gap-gutter-sm bg-surface-canvas border border-outline rounded-md px-3 py-2">
@@ -818,6 +844,11 @@ export function MemberStatsPage() {
                                 <span className="font-mono text-mono-sm tabular-nums text-on-surface">
                                   {formatTime(rec?.leftAt ?? null)}
                                 </span>
+                                {lateCheckOutAt && (
+                                  <span className="font-body text-[11px] text-amber-800">
+                                    Actual {formatTime(lateCheckOutAt)}
+                                  </span>
+                                )}
                               </div>
                               <div className="flex flex-col">
                                 <span className="font-label text-label-sm text-on-surface-variant">
@@ -830,7 +861,7 @@ export function MemberStatsPage() {
                             </div>
 
                             <p className="font-body text-body-sm text-on-surface-variant">
-                              {getTimelineDetailsText(entry, forceLabel)}
+                              {getTimelineDetailsText(entry, endLabel, forceLabel, lateCheckOutAt)}
                             </p>
                           </li>
                         );
@@ -886,6 +917,7 @@ export function MemberStatsPage() {
                           {filteredTimeline.map((entry) => {
                             const rec = entry.record;
                             const durationText = formatMinutesLabel(entry.durationMinutes);
+                            const lateCheckOutAt = getLateSelfCheckOutAt(rec, schedule);
 
                             return (
                               <tr
@@ -914,13 +946,18 @@ export function MemberStatsPage() {
                                   </div>
                                 </th>
                                 <td className="py-3 px-gutter-md">
-                                  {renderTimelineBadge(entry, endLabel, forceLabel)}
+                                  {renderTimelineBadge(entry, endLabel, forceLabel, lateCheckOutAt)}
                                 </td>
                                 <td className="py-3 px-gutter-md font-mono text-mono-sm tabular-nums text-on-surface">
                                   {formatTime(rec?.enteredAt ?? null)}
                                 </td>
                                 <td className="py-3 px-gutter-md font-mono text-mono-sm tabular-nums text-on-surface">
                                   {formatTime(rec?.leftAt ?? null)}
+                                  {lateCheckOutAt && (
+                                    <span className="block font-body text-[11px] text-amber-800">
+                                      Clicked out {formatTime(lateCheckOutAt)}
+                                    </span>
+                                  )}
                                 </td>
                                 <td
                                   className={`py-3 px-gutter-md font-mono text-mono-sm tabular-nums ${
@@ -934,7 +971,7 @@ export function MemberStatsPage() {
                                   {durationText}
                                 </td>
                                 <td className="py-3 px-gutter-md font-body text-body-sm text-on-surface-variant">
-                                  {getTimelineDetailsText(entry, forceLabel)}
+                                  {getTimelineDetailsText(entry, endLabel, forceLabel, lateCheckOutAt)}
                                 </td>
                               </tr>
                             );

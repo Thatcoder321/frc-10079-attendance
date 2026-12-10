@@ -50,7 +50,9 @@ import {
   formatSpacedPin,
   formatTime,
   formatTimeHHMM,
+  getLateSelfCheckOutAt,
   getMeetingDayConfig,
+  getMeetingSessionState,
   getMeetingWindow,
   getTimeUntilMidnight,
   isAttendanceLate,
@@ -84,6 +86,7 @@ interface MergedLogRow {
   subteam: string;
   status: AttendanceStatus;
   forceSignedOut: boolean;
+  lateCheckOutAt: number | null;
   arrivedLate: boolean;
   enteredAt: number | null;
   leftAt: number | null;
@@ -252,6 +255,10 @@ export function AdminDashboardPage() {
   const todayForceLabel = formatTimeHHMM(todayConfig.forceSignOutTime);
   const endLabel = formatTimeHHMM(selectedConfig.endTime);
   const forceLabel = formatTimeHHMM(selectedConfig.forceSignOutTime);
+  const selectedSessionState = useMemo(
+    () => getMeetingSessionState(selectedDate, new Date(nowMs), schedule),
+    [nowMs, schedule, selectedDate]
+  );
   const scheduleLabel = formatMeetingScheduleLabel(schedule, todayKey);
 
   // Persist force sign-outs to Firestore/Demo store automatically
@@ -304,10 +311,16 @@ export function AdminDashboardPage() {
     for (const r of records) {
       const baseMethod = r.imported ? 'Imported (Past)' : formatMethodLabel(r.method);
       const isForced = Boolean(r.status === 'left' && r.forceSignedOut);
+      const lateCheckOutAt = getLateSelfCheckOutAt(r, schedule);
       const matchingNotice = absenceByMemberForSelectedDate.get(r.memberKey);
       const isLate = isAttendanceLate(r, matchingNotice);
       const notes = [baseMethod];
-      if (isForced) notes.push(`Force sign-out (${forceLabel})`);
+      if (isForced) {
+        notes.push(`Did not sign out — forced at ${forceLabel} (capped at ${endLabel})`);
+      }
+      if (lateCheckOutAt) {
+        notes.push(`Signed out late at ${formatTime(lateCheckOutAt)} (capped at ${endLabel})`);
+      }
       if (isLate) {
         notes.push(
           isTardyRecord(matchingNotice)
@@ -323,6 +336,7 @@ export function AdminDashboardPage() {
         subteam: r.subteam,
         status: r.status,
         forceSignedOut: isForced,
+        lateCheckOutAt,
         arrivedLate: isLate,
         enteredAt: r.enteredAt,
         leftAt: r.leftAt,
@@ -334,19 +348,28 @@ export function AdminDashboardPage() {
     }
 
     return Array.from(map.values()).sort((a, b) => a.memberName.localeCompare(b.memberName));
-  }, [absenceByMemberForSelectedDate, forceLabel, records]);
+  }, [absenceByMemberForSelectedDate, endLabel, forceLabel, records, schedule]);
 
   const stats = useMemo(() => {
     let inBuilding = 0;
     let checkedOut = 0;
     let forceSignedOutCount = 0;
+    let lateCheckOutCount = 0;
     let lateCount = 0;
+    const forcedNames: string[] = [];
+    const lateCheckOutEntries: Array<{ name: string; at: number }> = [];
     for (const row of mergedRows) {
       if (row.arrivedLate) lateCount++;
       if (row.status === 'in') inBuilding++;
       else if (row.status === 'left') {
         checkedOut++;
-        if (row.forceSignedOut) forceSignedOutCount++;
+        if (row.forceSignedOut) {
+          forceSignedOutCount++;
+          forcedNames.push(row.memberName);
+        } else if (row.lateCheckOutAt) {
+          lateCheckOutCount++;
+          lateCheckOutEntries.push({ name: row.memberName, at: row.lateCheckOutAt });
+        }
       }
     }
     const latestUncheckedNoticeByMember = new Map<string, AbsenceRecord>();
@@ -368,6 +391,9 @@ export function AdminDashboardPage() {
       inBuilding,
       checkedOut,
       forceSignedOutCount,
+      lateCheckOutCount,
+      forcedNames,
+      lateCheckOutEntries,
       lateCount,
       absent,
       pendingTardies,
@@ -387,7 +413,7 @@ export function AdminDashboardPage() {
           : statusFilter === 'late'
             ? row.arrivedLate
             : statusFilter === 'forced'
-              ? row.status === 'left' && row.forceSignedOut
+              ? row.status === 'left' && (row.forceSignedOut || Boolean(row.lateCheckOutAt))
               : row.status === statusFilter;
       const searchOk =
         !q ||
@@ -458,11 +484,15 @@ export function AdminDashboardPage() {
             : row.status === 'left'
               ? row.forceSignedOut
                 ? row.arrivedLate
-                  ? 'Force Signed Out (Late)'
-                  : 'Force Signed Out'
-                : row.arrivedLate
-                  ? 'Left (Late)'
-                  : 'Left'
+                  ? 'No Sign-Out - Forced (Late)'
+                  : 'No Sign-Out - Forced'
+                : row.lateCheckOutAt
+                  ? row.arrivedLate
+                    ? `Late Out ${formatTime(row.lateCheckOutAt)} (Late)`
+                    : `Late Out ${formatTime(row.lateCheckOutAt)}`
+                  : row.arrivedLate
+                    ? 'Left (Late)'
+                    : 'Left'
               : 'Absent',
           formatTime(row.enteredAt),
           formatTime(row.leftAt),
@@ -1022,9 +1052,28 @@ export function AdminDashboardPage() {
                     {selectedDate === todayKey ? 'Checked Out Today' : 'Checked Out'}
                   </span>
                   {stats.forceSignedOutCount > 0 && (
-                    <span className="font-body text-body-sm text-on-surface-variant">
-                      {stats.forceSignedOutCount} force signed out at {forceLabel}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttendanceLogExpanded(true);
+                        setStatusFilter('forced');
+                      }}
+                      className="text-left font-body text-body-sm text-rose-700 font-medium hover:underline underline-offset-4"
+                    >
+                      {stats.forceSignedOutCount} never signed out (forced {forceLabel})
+                    </button>
+                  )}
+                  {stats.lateCheckOutCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttendanceLogExpanded(true);
+                        setStatusFilter('forced');
+                      }}
+                      className="text-left font-body text-body-sm text-amber-800 font-medium hover:underline underline-offset-4"
+                    >
+                      {stats.lateCheckOutCount} signed out past {endLabel}
+                    </button>
                   )}
                 </div>
                 <span className="font-mono text-headline-lg tabular-nums text-on-surface">
@@ -1086,7 +1135,13 @@ export function AdminDashboardPage() {
           {/* Table Toolbar */}
           <div
             className={`p-gutter-md sm:p-gutter-lg flex flex-col xl:flex-row xl:items-center xl:justify-between gap-gutter-md ${
-              attendanceLogExpanded || sheetsBanner ? 'border-b border-outline' : ''
+              attendanceLogExpanded ||
+              sheetsBanner ||
+              stats.forceSignedOutCount > 0 ||
+              stats.lateCheckOutCount > 0 ||
+              (selectedSessionState === 'grace' && stats.inBuilding > 0)
+                ? 'border-b border-outline'
+                : ''
             }`}
           >
             <div className="flex flex-col gap-gutter-xs">
@@ -1177,7 +1232,13 @@ export function AdminDashboardPage() {
                     { key: 'in', label: 'In Building' },
                     { key: 'left', label: 'Left' },
                     { key: 'late', label: 'Late' },
-                    { key: 'forced', label: 'Force Out' },
+                    {
+                      key: 'forced',
+                      label:
+                        stats.forceSignedOutCount + stats.lateCheckOutCount > 0
+                          ? `Flagged (${stats.forceSignedOutCount + stats.lateCheckOutCount})`
+                          : 'Flagged',
+                    },
                   ] as const
                 ).map((item) => {
                   const active = statusFilter === item.key;
@@ -1302,6 +1363,94 @@ export function AdminDashboardPage() {
             </div>
           )}
 
+          {stats.forceSignedOutCount > 0 && (
+            <div
+              role="status"
+              className="px-gutter-md sm:px-gutter-lg py-3 border-b border-rose-200 bg-rose-50 text-rose-900 flex flex-wrap items-center justify-between gap-gutter-md"
+            >
+              <div className="flex items-start gap-gutter-xs min-w-0">
+                <span
+                  className="material-symbols-outlined text-[18px] text-rose-700 shrink-0 mt-0.5"
+                  aria-hidden="true"
+                >
+                  warning
+                </span>
+                <p className="font-body text-body-sm">
+                  <strong className="font-medium">
+                    Did not acknowledge sign-out ({stats.forceSignedOutCount}):
+                  </strong>{' '}
+                  {stats.forcedNames.join(', ')} stayed checked in until {forceLabel} without signing out (hours capped at {endLabel}).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setAttendanceLogExpanded(true);
+                  setStatusFilter(statusFilter === 'forced' ? 'all' : 'forced');
+                }}
+                className="px-3 py-1 rounded-full bg-surface border border-rose-300 hover:bg-rose-100 text-rose-900 font-label text-label-sm shrink-0 transition-colors duration-state-change"
+              >
+                {statusFilter === 'forced' ? 'Show All' : 'Show Only Flagged'}
+              </button>
+            </div>
+          )}
+
+          {stats.lateCheckOutCount > 0 && (
+            <div
+              role="status"
+              className="px-gutter-md sm:px-gutter-lg py-2.5 border-b border-amber-200 bg-amber-50 text-amber-900 flex flex-wrap items-center justify-between gap-gutter-md"
+            >
+              <div className="flex items-start gap-gutter-xs min-w-0">
+                <span
+                  className="material-symbols-outlined text-[18px] text-amber-700 shrink-0 mt-0.5"
+                  aria-hidden="true"
+                >
+                  schedule
+                </span>
+                <p className="font-body text-body-sm">
+                  <strong className="font-medium">
+                    Signed out after {endLabel} ({stats.lateCheckOutCount}):
+                  </strong>{' '}
+                  {stats.lateCheckOutEntries
+                    .map((entry) => `${entry.name} (${formatTime(entry.at)})`)
+                    .join(', ')}{' '}
+                  — counted hours capped at {endLabel}.
+                </p>
+              </div>
+              {stats.forceSignedOutCount === 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttendanceLogExpanded(true);
+                    setStatusFilter(statusFilter === 'forced' ? 'all' : 'forced');
+                  }}
+                  className="px-3 py-1 rounded-full bg-surface border border-amber-300 hover:bg-amber-100 text-amber-900 font-label text-label-sm shrink-0 transition-colors duration-state-change"
+                >
+                  {statusFilter === 'forced' ? 'Show All' : 'Show Only Flagged'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {selectedSessionState === 'grace' && stats.inBuilding > 0 && (
+            <div
+              role="status"
+              className="px-gutter-md sm:px-gutter-lg py-2.5 border-b border-outline bg-surface-canvas text-on-surface-variant flex items-start gap-gutter-xs"
+            >
+              <span
+                className="material-symbols-outlined text-[18px] text-amber-700 shrink-0 mt-0.5"
+                aria-hidden="true"
+              >
+                schedule
+              </span>
+              <p className="font-body text-body-sm">
+                Past {endLabel}: {stats.inBuilding}{' '}
+                {stats.inBuilding === 1 ? 'member has' : 'members have'} not signed out yet.
+                Hours are capped at {endLabel}; anyone still signed in at {forceLabel} will be force signed out &amp; flagged.
+              </p>
+            </div>
+          )}
+
           {/* Responsive Table Container */}
           {attendanceLogExpanded && (
             <div className="overflow-x-auto">
@@ -1357,6 +1506,7 @@ export function AdminDashboardPage() {
                         <StatusBadge
                           status={row.status}
                           forceSignedOut={row.forceSignedOut}
+                          lateCheckOutAt={row.lateCheckOutAt}
                           arrivedLate={row.arrivedLate}
                           endTimeLabel={endLabel}
                           forceSignOutTimeLabel={forceLabel}
@@ -1380,6 +1530,16 @@ export function AdminDashboardPage() {
                         >
                           {formatTime(row.leftAt)}
                         </span>
+                        {row.forceSignedOut && (
+                          <span className="block font-body text-[11px] text-rose-700">
+                            Forced {forceLabel} (no sign-out)
+                          </span>
+                        )}
+                        {!row.forceSignedOut && row.lateCheckOutAt && (
+                          <span className="block font-body text-[11px] text-amber-800">
+                            Clicked out {formatTime(row.lateCheckOutAt)}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3.5 px-gutter-md">
                         <span

@@ -36,6 +36,7 @@ interface ParsedAttendanceDoc {
   status: string;
   enteredAt: number | null;
   leftAt: number | null;
+  actualLeftAt: number | null;
   durationMinutes: number | null;
   method: string;
   forceSignedOut: boolean;
@@ -341,15 +342,27 @@ function computeDurationMinutes(rec: ParsedAttendanceDoc): number | null {
   return null;
 }
 
+function isLateSelfCheckOut(rec: ParsedAttendanceDoc): boolean {
+  return Boolean(
+    rec.status === 'left' &&
+      !rec.forceSignedOut &&
+      rec.actualLeftAt !== null &&
+      rec.leftAt !== null &&
+      rec.actualLeftAt >= rec.leftAt + 60_000
+  );
+}
+
 function formatStatusLabel(rec: ParsedAttendanceDoc): string {
   const base =
     rec.status === 'in'
       ? 'In Building'
       : rec.forceSignedOut
-        ? 'Auto Signed Out'
-        : rec.imported
-          ? 'Imported (Past)'
-          : 'Checked Out';
+        ? 'Did Not Sign Out (Forced 11:59 PM)'
+        : isLateSelfCheckOut(rec)
+          ? 'Checked Out Late (Capped)'
+          : rec.imported
+            ? 'Imported (Past)'
+            : 'Checked Out';
   return rec.arrivedLate ? `${base} (Late)` : base;
 }
 
@@ -524,6 +537,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           status: getStringField(fields, 'status'),
           enteredAt,
           leftAt: getNumberField(fields, 'leftAt'),
+          actualLeftAt: getNumberField(fields, 'actualLeftAt'),
           durationMinutes: getNumberField(fields, 'durationMinutes'),
           method: getStringField(fields, 'method'),
           forceSignedOut: getBooleanField(fields, 'forceSignedOut'),
@@ -645,7 +659,9 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         rec.status === 'in'
           ? 'In Building'
           : rec.leftAt
-            ? formatClockTime(rec.leftAt, timeZone)
+            ? isLateSelfCheckOut(rec)
+              ? `${formatClockTime(rec.leftAt, timeZone)} (actual ${formatClockTime(rec.actualLeftAt, timeZone)})`
+              : formatClockTime(rec.leftAt, timeZone)
             : '—';
 
       return [

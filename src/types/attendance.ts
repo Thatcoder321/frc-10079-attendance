@@ -20,6 +20,7 @@ export interface AttendanceRecord {
   status: AttendanceStatus;
   enteredAt: number | null;
   leftAt: number | null;
+  actualLeftAt?: number | null; // Raw check-out time when signed out past meeting endTime
   method: VerificationMethod | null;
   forceSignedOut?: boolean;
   arrivedLate?: boolean;
@@ -100,6 +101,7 @@ export interface MeetingSchedule {
   noSchoolRanges?: DateRangeOverride[];
   schedulePhases?: SchedulePhase[];
   dateOverrides?: DateScheduleOverride[];
+  forceSignOutPolicyVersion?: number;
   updatedAt?: number;
   updatedBy?: string;
 }

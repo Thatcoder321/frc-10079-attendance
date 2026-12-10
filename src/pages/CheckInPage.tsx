@@ -24,6 +24,7 @@ import {
   formatMeetingScheduleLabel,
   formatTime,
   formatTimeHHMM,
+  getLateSelfCheckOutAt,
   getMeetingDayConfig,
   getMeetingSessionState,
   getMeetingWindow,
@@ -233,6 +234,7 @@ export function CheckInPage() {
   }, [memberRecord, memberAbsenceToday]);
 
   const isForceSignedOut = Boolean(memberRecord?.status === 'left' && memberRecord?.forceSignedOut);
+  const lateCheckOutAt = getLateSelfCheckOutAt(memberRecord, schedule);
   const isTardyToday = isTardyRecord(memberAbsenceToday);
   const isLateToday = isAttendanceLate(memberRecord, memberAbsenceToday);
   const enteredText = formatTime(memberRecord?.enteredAt ?? null);
@@ -344,9 +346,12 @@ export function CheckInPage() {
         subteam: '',
         schedule,
       });
+      const lateActual = getLateSelfCheckOutAt(updated, schedule);
       setFeedback({
         type: 'success',
-        message: `${updated.memberName} checked out at ${formatTime(updated.leftAt)}.`,
+        message: lateActual
+          ? `${updated.memberName} checked out at ${formatTime(lateActual)} (counted time capped at ${formatTime(updated.leftAt)}).`
+          : `${updated.memberName} checked out at ${formatTime(updated.leftAt)}.`,
       });
     } catch (err: unknown) {
       setFeedback({
@@ -381,9 +386,9 @@ export function CheckInPage() {
       : sessionState === 'before'
         ? `Opens at ${startLabel}`
         : sessionState === 'grace'
-          ? `Sign-Out Window · Until ${forceLabel}`
+          ? `Sign-Out Tracking · Until ${forceLabel}`
           : sessionState === 'ended'
-            ? 'Force Sign-Out Complete'
+            ? `Day Closed · ${forceLabel}`
             : todayConfig.label || 'No Meeting Today';
 
   const todayWindowLabel = formatMeetingDayWindowLabel(todayKey, schedule);
@@ -392,11 +397,11 @@ export function CheckInPage() {
     sessionState === 'no-meeting'
       ? `${todayConfig.label ? `${todayConfig.label}: ` : ''}No meeting scheduled today. Regular schedule: ${scheduleLabel}. Next meeting: ${nextMeetingLabel}.`
       : sessionState === 'before'
-        ? `Check-in opens at ${startLabel} today (counted until ${endLabel}; auto force sign-out runs at ${forceLabel}).`
+        ? `Check-in opens at ${startLabel} today (hours cap at ${endLabel}; anyone who does not sign out is force signed out and flagged at ${forceLabel}).`
         : sessionState === 'grace'
-          ? `Meeting ended at ${endLabel}. Check-in is closed, but you have until ${forceLabel} to sign out (time is capped at ${endLabel}) before an automatic force sign-out.`
+          ? `Meeting ended at ${endLabel}. Check-in is closed, and counted hours are capped at ${endLabel}. Sign out now so you aren’t flagged at ${forceLabel} for failing to sign out.`
           : sessionState === 'ended'
-            ? `Sign-out window closed at ${forceLabel}. Anyone who did not check out was automatically force signed out (time capped at ${endLabel}).`
+            ? `Day closed at ${forceLabel}. Anyone who never signed out was automatically force signed out and flagged to admins (hours capped at ${endLabel}).`
             : null;
 
   return (
@@ -456,6 +461,7 @@ export function CheckInPage() {
             <StatusBadge
               status={currentStatus}
               forceSignedOut={isForceSignedOut}
+              lateCheckOutAt={lateCheckOutAt}
               arrivedLate={isLateToday}
               labelOverride={currentStatus === 'absent' && isTardyToday ? 'Tardy Reported' : undefined}
               endTimeLabel={endLabel}
@@ -646,7 +652,9 @@ export function CheckInPage() {
               <span className="font-body text-body-sm text-on-surface-variant">Entered at</span>
               <span className="font-mono text-mono-md tabular-nums text-on-surface">{enteredText}</span>
               <span className="font-body text-body-sm text-on-surface-variant">· Left:</span>
-              <span className="font-mono text-mono-md tabular-nums text-on-surface">{leftText}</span>
+              <span className="font-mono text-mono-md tabular-nums text-on-surface">
+                {lateCheckOutAt ? `${leftText} (clicked ${formatTime(lateCheckOutAt)})` : leftText}
+              </span>
             </div>
 
             {canCheckOut && (
@@ -839,7 +847,7 @@ export function CheckInPage() {
             <div className="flex flex-col gap-gutter-xs">
               <span className="font-label text-label-sm text-on-surface-variant">Left</span>
               <span className="font-mono text-mono-md tabular-nums text-on-surface">
-                {leftText}
+                {lateCheckOutAt ? `${leftText} (actual ${formatTime(lateCheckOutAt)})` : leftText}
               </span>
             </div>
             <div className="flex flex-col gap-gutter-xs">
@@ -859,8 +867,13 @@ export function CheckInPage() {
           </div>
 
           {isForceSignedOut && (
-            <p className="font-body text-body-sm text-on-surface border-t border-outline pt-gutter-sm">
-              Automatically force signed out at {forceLabel} (time capped at {endLabel} because you did not check out).
+            <p className="font-body text-body-sm text-rose-900 bg-rose-50 border border-rose-200 rounded-md px-gutter-md py-2">
+              Did not acknowledge sign-out — automatically force signed out at {forceLabel} (counted time capped at {endLabel}; flagged in Admin Console).
+            </p>
+          )}
+          {!isForceSignedOut && lateCheckOutAt && (
+            <p className="font-body text-body-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-md px-gutter-md py-2">
+              Signed out at {formatTime(lateCheckOutAt)} past {endLabel}; counted attendance time was capped at {endLabel}.
             </p>
           )}
         </article>

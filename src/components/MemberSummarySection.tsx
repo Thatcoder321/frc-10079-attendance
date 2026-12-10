@@ -27,6 +27,7 @@ import {
   formatTime,
   formatTimeHHMM,
   getAbsenceReportLabel,
+  getLateSelfCheckOutAt,
   getMeetingWindow,
   isAttendanceLate,
   isTardyRecord,
@@ -373,16 +374,37 @@ export function MemberSummarySection({
                     {rosterMember.subteam}
                   </span>
                 )}
+                {summaryStats.forceSignedOutCount > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-50 border border-rose-300 text-rose-900 font-label text-label-sm">
+                    <span className="material-symbols-outlined text-[14px] text-rose-700" aria-hidden="true">
+                      warning
+                    </span>
+                    <span>
+                      {summaryStats.forceSignedOutCount}{' '}
+                      {summaryStats.forceSignedOutCount === 1
+                        ? 'unacknowledged force sign-out'
+                        : 'unacknowledged force sign-outs'}
+                    </span>
+                  </span>
+                )}
+                {summaryStats.lateCheckOutCount > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 font-label text-label-sm">
+                    <span className="material-symbols-outlined text-[14px] text-amber-700" aria-hidden="true">
+                      schedule
+                    </span>
+                    <span>
+                      {summaryStats.lateCheckOutCount}{' '}
+                      {summaryStats.lateCheckOutCount === 1
+                        ? `late check-out past ${endLabel}`
+                        : `late check-outs past ${endLabel}`}
+                    </span>
+                  </span>
+                )}
               </div>
               <p className="font-body text-body-sm text-on-surface-variant">
                 {summaryStats.lastAttendedDate
                   ? `Last attended ${formatDisplayDate(summaryStats.lastAttendedDate)}`
                   : 'No website check-ins recorded yet'}
-                {summaryStats.forceSignedOutCount > 0
-                  ? ` · ${summaryStats.forceSignedOutCount} auto force ${
-                      summaryStats.forceSignedOutCount === 1 ? 'sign-out' : 'sign-outs'
-                    }`
-                  : ''}
               </p>
             </div>
           </div>
@@ -571,13 +593,21 @@ export function MemberSummarySection({
                   <tbody className="divide-y divide-outline">
                     {filteredMeetings.map((rec) => {
                       const isForced = Boolean(rec.status === 'left' && rec.forceSignedOut);
+                      const lateCheckOutAt = getLateSelfCheckOutAt(rec, schedule);
                       const matchingNotice = absencesByDate.get(rec.date);
                       const isLate = isAttendanceLate(rec, matchingNotice);
                       const baseMethod = rec.imported
                         ? 'Imported (Past)'
                         : formatMethodLabel(rec.method);
                       const notes = [baseMethod];
-                      if (isForced) notes.push(`Force sign-out (${forceLabel})`);
+                      if (isForced) {
+                        notes.push(`Did not sign out — forced at ${forceLabel} (capped at ${endLabel})`);
+                      }
+                      if (lateCheckOutAt) {
+                        notes.push(
+                          `Signed out late at ${formatTime(lateCheckOutAt)} (capped at ${endLabel})`
+                        );
+                      }
                       if (isLate) {
                         notes.push(
                           isTardyRecord(matchingNotice)
@@ -613,6 +643,7 @@ export function MemberSummarySection({
                             <StatusBadge
                               status={rec.status}
                               forceSignedOut={isForced}
+                              lateCheckOutAt={lateCheckOutAt}
                               arrivedLate={isLate}
                               endTimeLabel={endLabel}
                               forceSignOutTimeLabel={forceLabel}
@@ -624,6 +655,16 @@ export function MemberSummarySection({
                           </td>
                           <td className="py-3 px-gutter-md font-mono text-mono-sm tabular-nums text-on-surface">
                             {formatTime(rec.leftAt)}
+                            {isForced && (
+                              <span className="block font-body text-[11px] text-rose-700">
+                                Forced {forceLabel} (no sign-out)
+                              </span>
+                            )}
+                            {!isForced && lateCheckOutAt && (
+                              <span className="block font-body text-[11px] text-amber-800">
+                                Clicked out {formatTime(lateCheckOutAt)}
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 px-gutter-md font-mono text-mono-sm tabular-nums text-on-surface">
                             {rec.enteredAt

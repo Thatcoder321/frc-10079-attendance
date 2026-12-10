@@ -172,7 +172,7 @@ export function ScheduleDialog({
     const forceLabel = formatTimeHHMM(forceSignOutTime);
     const hasGrace = timeToMinutes(forceSignOutTime) > timeToMinutes(endTime);
     const timingNote = hasGrace
-      ? `grace sign-out until ${forceLabel}, capped at ${formatTimeHHMM(endTime)}`
+      ? `sign-out tracking until ${forceLabel}, hours capped at ${formatTimeHHMM(endTime)}`
       : `auto force sign-out at ${forceLabel}`;
     const extrasCount =
       noSchoolRanges.length + schedulePhases.length + dateOverrides.length;
@@ -210,9 +210,10 @@ export function ScheduleDialog({
             isMeeting: true,
             startTime: newOverrideStart,
             endTime: newOverrideEnd,
-            forceSignOutTime: minutesToHHMM(
-              Math.min(23 * 60 + 59, timeToMinutes(newOverrideEnd) + 30)
-            ),
+            forceSignOutTime:
+              timeToMinutes(forceSignOutTime) >= timeToMinutes(newOverrideEnd)
+                ? forceSignOutTime
+                : minutesToHHMM(Math.min(23 * 60 + 59, timeToMinutes(newOverrideEnd) + 30)),
             ...(newOverrideLabel.trim() ? { label: newOverrideLabel.trim() } : {}),
           }
         : {
@@ -275,6 +276,7 @@ export function ScheduleDialog({
           noSchoolRanges,
           schedulePhases,
           dateOverrides,
+          forceSignOutPolicyVersion: 2,
         },
         adminEmail
       );

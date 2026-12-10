@@ -11,7 +11,8 @@ export const DEFAULT_MEETING_SCHEDULE: MeetingSchedule = {
   meetingDays: [1, 4], // Off-season default: Monday (1) & Thursday (4)
   startTime: '15:15', // 3:15 PM
   endTime: '17:30', // 5:30 PM (max counted attendance time; 2h 15m duration)
-  forceSignOutTime: '18:00', // 6:00 PM (auto force sign-out cutoff; 30m grace)
+  forceSignOutTime: '23:59', // 11:59 PM (flag anyone who never acknowledged signing out)
+  forceSignOutPolicyVersion: 2,
   openAllDayOverride: false,
   noSchoolRanges: [
     {
@@ -36,7 +37,7 @@ export const DEFAULT_MEETING_SCHEDULE: MeetingSchedule = {
       label: 'FRC Kickoff',
       startTime: '09:00',
       endTime: '17:00',
-      forceSignOutTime: '17:30',
+      forceSignOutTime: '23:59',
     },
     {
       date: '2027-01-18',
@@ -179,7 +180,9 @@ export function getMeetingDayConfig(
     const forceSignOutTime =
       override?.forceSignOutTime ??
       (override?.startTime || override?.endTime
-        ? minutesToHHMM(endMin + graceDurationMin)
+        ? baseForceMin >= 23 * 60 + 59
+          ? schedule.forceSignOutTime
+          : minutesToHHMM(endMin + graceDurationMin)
         : schedule.forceSignOutTime);
     return { startTime, endTime, forceSignOutTime };
   };
@@ -604,6 +607,29 @@ export function isAttendanceLate(
     );
   }
   return false;
+}
+
+/**
+ * Returns the timestamp when a member actually tapped Check Out more than a minute
+ * past the meeting's capped end time (`endTime`), or null otherwise.
+ */
+export function getLateSelfCheckOutAt(
+  record:
+    | Pick<AttendanceRecord, 'date' | 'status' | 'leftAt' | 'actualLeftAt' | 'forceSignedOut'>
+    | null
+    | undefined,
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
+): number | null {
+  if (!record || record.status !== 'left' || record.forceSignedOut) {
+    return null;
+  }
+  const actual = record.actualLeftAt ?? null;
+  if (typeof actual !== 'number' || !Number.isFinite(actual)) {
+    return null;
+  }
+  const { endMs } = getMeetingWindow(record.date, schedule);
+  const capMs = record.leftAt ?? endMs;
+  return actual >= capMs + 60_000 ? actual : null;
 }
 
 export function generateSixDigitPin(): string {
