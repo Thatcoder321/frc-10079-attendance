@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AbsenceStatusBadge, LateArrivalBadge, StatusBadge } from '../components/StatusBadge';
+import {
+  AbsenceStatusBadge,
+  AbsenceTypeBadge,
+  LateArrivalBadge,
+  StatusBadge,
+} from '../components/StatusBadge';
 import { TopNav } from '../components/TopNav';
 import { useSchedule } from '../context/ScheduleContext';
 import {
@@ -17,7 +22,9 @@ import {
   formatShortDate,
   formatTime,
   formatTimeHHMM,
+  getAbsenceReportLabel,
   isAttendanceLate,
+  isTardyRecord,
   parseAbsenceClassification,
   useCurrentDateKey,
 } from '../lib/dateUtils';
@@ -108,7 +115,11 @@ function getTimelineDetailsText(
       notes.push(`Force sign-out (${forceLabel})`);
     }
     if (entry.arrivedLate) {
-      notes.push('Signed in late (had absence)');
+      notes.push(
+        isTardyRecord(entry.absence)
+          ? 'Signed in late (reported tardy)'
+          : 'Signed in late (had absence)'
+      );
     }
     if (rec.enteredAt === null && rec.durationMinutes === null) {
       notes.push('Marked present');
@@ -118,7 +129,9 @@ function getTimelineDetailsText(
 
   if (entry.absence) {
     const { cleanReason } = parseAbsenceClassification(entry.absence.reason);
-    const prefix = cleanReason || 'Absence reported';
+    const prefix = isTardyRecord(entry.absence)
+      ? `${getAbsenceReportLabel(entry.absence)}${cleanReason ? ` · ${cleanReason}` : ''}`
+      : cleanReason || 'Absence reported';
     return entry.absence.note ? `${prefix} · ${entry.absence.note}` : prefix;
   }
 
@@ -250,7 +263,9 @@ export function MemberStatsPage() {
                   ? 'absent unexcused'
                   : entry.state === 'reported-absence'
                     ? 'absent reported'
-                    : 'missed absent') + (entry.arrivedLate ? ' late' : '');
+                    : 'missed absent') +
+        (entry.arrivedLate ? ' late' : '') +
+        (isTardyRecord(entry.absence) ? ' tardy' : '');
 
       const searchable = [
         `#${entry.meetingNumber}`,
@@ -285,6 +300,7 @@ export function MemberStatsPage() {
         formatShortDate(item.date),
         formatDisplayDate(item.date),
         formatPickerDateLabel(item.date),
+        getAbsenceReportLabel(item),
         item.reason,
         item.note,
       ]
@@ -573,10 +589,21 @@ export function MemberStatsPage() {
                 </span>
                 <span className="font-body text-body-sm text-on-surface-variant">
                   {memberAbsences.length === 0
-                    ? 'No absences reported'
-                    : `${memberAbsences.length} ${
-                        memberAbsences.length === 1 ? 'absence' : 'absences'
-                      } (${overview.excusedAbsencesCount} excused, ${overview.unexcusedAbsencesCount} unexcused)`}
+                    ? 'No absences or tardies reported'
+                    : [
+                        overview.absencesOnlyCount > 0
+                          ? `${overview.absencesOnlyCount} ${
+                              overview.absencesOnlyCount === 1 ? 'absence' : 'absences'
+                            } (${overview.excusedAbsencesCount} excused, ${overview.unexcusedAbsencesCount} unexcused)`
+                          : null,
+                        overview.tardiesCount > 0
+                          ? `${overview.tardiesCount} ${
+                              overview.tardiesCount === 1 ? 'tardy' : 'tardies'
+                            } (${overview.excusedTardiesCount} excused, ${overview.unexcusedTardiesCount} unexcused)`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                 </span>
               </article>
             </section>
@@ -918,7 +945,7 @@ export function MemberStatsPage() {
                       >
                         {absencesExpanded ? 'expand_less' : 'expand_more'}
                       </span>
-                      <span>My Reported Absences</span>
+                      <span>My Reported Absences &amp; Tardies</span>
                       <span className="px-2.5 py-0.5 rounded-full bg-surface-canvas border border-outline font-mono text-mono-sm tabular-nums text-on-surface-variant">
                         {filteredAbsences.length}
                         {absenceFilter !== 'all' || absenceSearch.trim()
@@ -928,7 +955,7 @@ export function MemberStatsPage() {
                     </button>
                   </h2>
                   <p className="font-body text-body-sm text-on-surface-variant pl-7">
-                    Upcoming and past absences linked to {displayName}.
+                    Upcoming and past absence and tardy notices linked to {displayName}.
                   </p>
                 </div>
 
@@ -936,7 +963,7 @@ export function MemberStatsPage() {
                   <div className="flex flex-wrap items-center gap-gutter-sm">
                     <div
                       role="group"
-                      aria-label="Filter absences by time"
+                      aria-label="Filter absences and tardies by time"
                       className="flex items-center gap-1"
                     >
                       {(
@@ -967,7 +994,7 @@ export function MemberStatsPage() {
 
                     <search className="relative flex items-center w-full sm:w-64">
                       <label htmlFor="stats-absence-search" className="sr-only">
-                        Search absences by date or reason
+                        Search absences and tardies by date, type, or reason
                       </label>
                       <span
                         className="material-symbols-outlined text-[18px] text-on-surface-variant absolute left-3 pointer-events-none"
@@ -980,7 +1007,7 @@ export function MemberStatsPage() {
                         type="search"
                         value={absenceSearch}
                         onChange={(e) => setAbsenceSearch(e.target.value)}
-                        placeholder="Search date or reason..."
+                        placeholder="Search date, type, or reason..."
                         className="w-full pl-9 pr-3 py-1.5 rounded-full bg-surface border border-outline text-body-sm text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
                       />
                     </search>
@@ -993,15 +1020,15 @@ export function MemberStatsPage() {
                   <div className="p-gutter-xl text-center flex flex-col items-center gap-gutter-xs">
                     <p className="font-body text-body-sm text-on-surface-variant">
                       {memberAbsences.length === 0
-                        ? `No absences reported for ${displayName}.`
-                        : 'No absences match this filter.'}
+                        ? `No absences or tardies reported for ${displayName}.`
+                        : 'No absences or tardies match this filter.'}
                     </p>
                     {memberAbsences.length === 0 ? (
                       <Link
                         to="/absence"
                         className="font-label text-label-sm text-on-primary-container hover:underline underline-offset-4 px-2 py-1"
                       >
-                        Need to miss a future meeting? Report an absence
+                        Need to miss a meeting or arrive late? Report it here
                       </Link>
                     ) : (
                       <button
@@ -1022,6 +1049,7 @@ export function MemberStatsPage() {
                       const isPast = item.date < todayKey;
                       const isToday = item.date === todayKey;
                       const { cleanReason } = parseAbsenceClassification(item.reason);
+                      const noticeWord = isTardyRecord(item) ? 'tardy' : 'absence';
                       const lateAttendance =
                         overview.timeline.find((e) => e.date === item.date)?.record ?? null;
                       return (
@@ -1034,6 +1062,10 @@ export function MemberStatsPage() {
                               <span className="font-mono text-mono-sm tabular-nums text-on-surface">
                                 {formatShortDate(item.date)} ({item.date})
                               </span>
+                              <AbsenceTypeBadge
+                                reportType={item.reportType}
+                                expectedArrivalTime={item.expectedArrivalTime}
+                              />
                               <AbsenceStatusBadge reason={item.reason} />
                               {lateAttendance && (
                                 <LateArrivalBadge enteredAt={lateAttendance.enteredAt} />
@@ -1061,7 +1093,7 @@ export function MemberStatsPage() {
                               onClick={() => {
                                 if (
                                   !window.confirm(
-                                    `Cancel absence report for ${formatShortDate(item.date)}?`
+                                    `Cancel ${noticeWord} report for ${formatShortDate(item.date)}?`
                                   )
                                 ) {
                                   return;

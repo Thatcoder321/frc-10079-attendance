@@ -3,6 +3,7 @@ import {
   getMeetingSessionState,
   getMeetingWindow,
   isAttendanceLate,
+  isTardyRecord,
   parseAbsenceClassification,
   timeToMinutes,
 } from './dateUtils';
@@ -112,8 +113,12 @@ export interface MemberAttendanceOverview {
   bestStreak: number;
   pastAbsencesCount: number;
   upcomingAbsencesCount: number;
+  absencesOnlyCount: number;
+  tardiesCount: number;
   excusedAbsencesCount: number;
   unexcusedAbsencesCount: number;
+  excusedTardiesCount: number;
+  unexcusedTardiesCount: number;
   missedWithAbsenceCount: number;
   timeline: MeetingTimelineEntry[];
 }
@@ -254,8 +259,12 @@ export function computeMemberAttendanceOverview(input: {
 
   let pastAbsencesCount = 0;
   let upcomingAbsencesCount = 0;
+  let absencesOnlyCount = 0;
+  let tardiesCount = 0;
   let excusedAbsencesCount = 0;
   let unexcusedAbsencesCount = 0;
+  let excusedTardiesCount = 0;
+  let unexcusedTardiesCount = 0;
 
   for (const absence of memberAbsences) {
     if (absence.date < todayKey) {
@@ -264,8 +273,15 @@ export function computeMemberAttendanceOverview(input: {
       upcomingAbsencesCount++;
     }
     const { classification } = parseAbsenceClassification(absence.reason);
-    if (classification === 'excused') excusedAbsencesCount++;
-    else if (classification === 'unexcused') unexcusedAbsencesCount++;
+    if (isTardyRecord(absence)) {
+      tardiesCount++;
+      if (classification === 'excused') excusedTardiesCount++;
+      else if (classification === 'unexcused') unexcusedTardiesCount++;
+    } else {
+      absencesOnlyCount++;
+      if (classification === 'excused') excusedAbsencesCount++;
+      else if (classification === 'unexcused') unexcusedAbsencesCount++;
+    }
   }
 
   let missedWithAbsenceCount = 0;
@@ -333,8 +349,12 @@ export function computeMemberAttendanceOverview(input: {
     bestStreak,
     pastAbsencesCount,
     upcomingAbsencesCount,
+    absencesOnlyCount,
+    tardiesCount,
     excusedAbsencesCount,
     unexcusedAbsencesCount,
+    excusedTardiesCount,
+    unexcusedTardiesCount,
     missedWithAbsenceCount,
     timeline,
   };

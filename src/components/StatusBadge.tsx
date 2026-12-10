@@ -1,5 +1,10 @@
-import { formatTime, parseAbsenceClassification } from '../lib/dateUtils';
-import type { AttendanceStatus } from '../types/attendance';
+import {
+  formatTime,
+  getAbsenceReportLabel,
+  isTardyRecord,
+  parseAbsenceClassification,
+} from '../lib/dateUtils';
+import type { AbsenceReportType, AttendanceStatus } from '../types/attendance';
 
 interface StatusBadgeProps {
   status: AttendanceStatus;
@@ -28,7 +33,7 @@ export function StatusBadge({
       return (
         <span
           role="status"
-          title="Signed in late after reporting an absence"
+          title="Signed in late (tardy or reported absence)"
           className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 shrink-0"
         >
           <span className="w-2 h-2 rounded-full bg-amber-600" aria-hidden="true" />
@@ -55,7 +60,7 @@ export function StatusBadge({
         <span
           role="status"
           title={`Automatically force signed out at ${forceSignOutTimeLabel} (time capped at ${endTimeLabel})${
-            arrivedLate ? '; arrived late after reported absence' : ''
+            arrivedLate ? '; arrived late (tardy or reported absence)' : ''
           }`}
           className={
             arrivedLate
@@ -75,7 +80,7 @@ export function StatusBadge({
     return (
       <span
         role="status"
-        title={arrivedLate ? 'Signed in late after reporting an absence' : undefined}
+        title={arrivedLate ? 'Signed in late (tardy or reported absence)' : undefined}
         className={
           arrivedLate
             ? 'inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 shrink-0'
@@ -143,6 +148,44 @@ export function AbsenceStatusBadge({ reason }: { reason: string }) {
   }
 
   return <StatusBadge status="absent" labelOverride="Reported" />;
+}
+
+export function AbsenceTypeBadge({
+  reportType,
+  expectedArrivalTime,
+}: {
+  reportType?: AbsenceReportType;
+  expectedArrivalTime?: string;
+}) {
+  if (isTardyRecord({ reportType })) {
+    return (
+      <span
+        role="status"
+        title={
+          expectedArrivalTime
+            ? `Tardy reported · Expected arrival around ${expectedArrivalTime}`
+            : 'Tardy reported (arriving late)'
+        }
+        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 font-label text-label-sm shrink-0"
+      >
+        <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+          schedule
+        </span>
+        <span className="whitespace-nowrap">
+          {getAbsenceReportLabel({ reportType, expectedArrivalTime })}
+        </span>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      role="status"
+      className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-canvas border border-outline text-on-surface-variant font-label text-label-sm shrink-0 whitespace-nowrap"
+    >
+      Absence
+    </span>
+  );
 }
 
 export function LateArrivalBadge({ enteredAt }: { enteredAt: number | null }) {

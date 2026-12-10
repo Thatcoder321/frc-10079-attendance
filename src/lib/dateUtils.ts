@@ -552,9 +552,25 @@ export function parseAbsenceClassification(reason: string): {
   return { classification: null, cleanReason: trimmed };
 }
 
+export function isTardyRecord(
+  record: Pick<AbsenceRecord, 'reportType'> | null | undefined
+): boolean {
+  return record?.reportType === 'tardy';
+}
+
+export function getAbsenceReportLabel(
+  record: Pick<AbsenceRecord, 'reportType' | 'expectedArrivalTime'> | null | undefined
+): string {
+  if (!isTardyRecord(record)) return 'Absence';
+  if (record?.expectedArrivalTime) {
+    return `Tardy · Est. ${formatTimeHHMM(record.expectedArrivalTime)}`;
+  }
+  return 'Tardy';
+}
+
 export function isAttendanceLate(
   record: Pick<AttendanceRecord, 'status' | 'enteredAt' | 'arrivedLate'> | null | undefined,
-  matchingAbsence?: Pick<AbsenceRecord, 'createdAt'> | null
+  matchingAbsence?: Pick<AbsenceRecord, 'createdAt' | 'reportType'> | null
 ): boolean {
   if (!record || (record.status !== 'in' && record.status !== 'left')) {
     return false;
@@ -563,7 +579,11 @@ export function isAttendanceLate(
     return true;
   }
   if (matchingAbsence) {
-    return record.enteredAt === null || matchingAbsence.createdAt <= record.enteredAt;
+    return (
+      isTardyRecord(matchingAbsence) ||
+      record.enteredAt === null ||
+      matchingAbsence.createdAt <= record.enteredAt
+    );
   }
   return false;
 }

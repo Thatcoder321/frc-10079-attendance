@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CalendarDatePicker } from '../components/CalendarDatePicker';
 import { RosterPickerDialog } from '../components/RosterPickerDialog';
-import { AbsenceStatusBadge, LateArrivalBadge } from '../components/StatusBadge';
+import { AbsenceStatusBadge, AbsenceTypeBadge, LateArrivalBadge } from '../components/StatusBadge';
+import { TimePicker } from '../components/TimePicker';
 import { TopNav } from '../components/TopNav';
 import {
   DEFAULT_EMAIL_SETTINGS,
@@ -18,13 +19,17 @@ import {
   formatMeetingDays,
   formatMeetingScheduleLabel,
   formatShortDate,
+  formatTimeHHMM,
   getActiveWeekdaySetForDate,
   getFollowingMeetingDateKey,
   getMeetingDayConfig,
   getNextMeetingDateKey,
   getUpcomingMeetingDateKey,
   isMeetingDay,
+  isTardyRecord,
+  minutesToHHMM,
   parseAbsenceClassification,
+  timeToMinutes,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import { isFirebaseConfigured } from '../lib/firebase';
@@ -36,6 +41,7 @@ import {
 } from '../lib/memberStorage';
 import type {
   AbsenceRecord,
+  AbsenceReportType,
   AttendanceRecord,
   EmailNotificationSettings,
   TeamMember,
@@ -123,7 +129,9 @@ export function ReportAbsencePage() {
         : getFollowingMeetingDateKey(upcomingMeetingKey, schedule),
     [schedule, todayIsMeeting, todayKey, upcomingMeetingKey]
   );
+  const [reportType, setReportType] = useState<AbsenceReportType>('absence');
   const [meetingDate, setMeetingDate] = useState(upcomingMeetingKey);
+  const [expectedArrivalTime, setExpectedArrivalTime] = useState('');
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
 
@@ -144,6 +152,18 @@ export function ReportAbsencePage() {
     () => (meetingDate ? getMeetingDayConfig(meetingDate, schedule) : null),
     [meetingDate, schedule]
   );
+  const referenceDayConfig = useMemo(
+    () => selectedDateConfig ?? getMeetingDayConfig(upcomingMeetingKey, schedule),
+    [schedule, selectedDateConfig, upcomingMeetingKey]
+  );
+  const suggestedArrivalTime = useMemo(() => {
+    const startMins = timeToMinutes(referenceDayConfig.startTime);
+    const endMins = timeToMinutes(referenceDayConfig.endTime);
+    if (schedule.openAllDayOverride || endMins <= startMins + 15) {
+      return minutesToHHMM(Math.min(23 * 60 + 45, startMins + 30));
+    }
+    return minutesToHHMM(Math.min(endMins - 15, startMins + 30));
+  }, [referenceDayConfig.endTime, referenceDayConfig.startTime, schedule.openAllDayOverride]);
 
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [absences, setAbsences] = useState<AbsenceRecord[]>([]);
@@ -160,6 +180,37 @@ export function ReportAbsencePage() {
   );
   const [confirmOpen, setConfirmOpen] = useState(false);
   const confirmDialogRef = useRef<HTMLDialogElement>(null);
+
+  const quickArrivalOptions = useMemo(() => {
+    const startMins = timeToMinutes(referenceDayConfig.startTime);
+    const endMins = timeToMinutes(referenceDayConfig.endTime);
+    return [15, 30, 45, 60]
+      .map((offset) => {
+        const mins = startMins + offset;
+        if (
+          !emailSettings.testMode &&
+          !schedule.openAllDayOverride &&
+          referenceDayConfig.isMeeting &&
+          mins >= endMins
+        ) {
+          return null;
+        }
+        if (mins > 23 * 60 + 59) return null;
+        const hhmm = minutesToHHMM(mins);
+        return {
+          label: offset === 60 ? '+1 hr' : `+${offset} min`,
+          hhmm,
+          display: formatTimeHHMM(hhmm),
+        };
+      })
+      .filter((item): item is { label: string; hhmm: string; display: string } => item !== null);
+  }, [
+    emailSettings.testMode,
+    referenceDayConfig.endTime,
+    referenceDayConfig.isMeeting,
+    referenceDayConfig.startTime,
+    schedule.openAllDayOverride,
+  ]);
 
   useEffect(() => {
     return subscribeLockedDeviceMember((locked) => {
@@ -291,6 +342,24 @@ export function ReportAbsencePage() {
     });
   }, [emailSettings.testMode, schedule, upcomingMeetingKey]);
 
+  // Clear stale expected arrival times when switching meeting dates if outside the new window
+  useEffect(() => {
+    if (!expectedArrivalTime || emailSettings.testMode || schedule.openAllDayOverride) return;
+    if (!selectedDateConfig?.isMeeting) return;
+    const mins = timeToMinutes(expectedArrivalTime);
+    if (
+      mins <= timeToMinutes(selectedDateConfig.startTime) ||
+      mins >= timeToMinutes(selectedDateConfig.endTime)
+    ) {
+      setExpectedArrivalTime('');
+    }
+  }, [
+    emailSettings.testMode,
+    expectedArrivalTime,
+    schedule.openAllDayOverride,
+    selectedDateConfig,
+  ]);
+
   const upcomingAbsences = useMemo(() => {
     if (!resolvedMember.key) return [];
     return absences.filter((a) => a.date >= todayKey && a.memberKey === resolvedMember.key);
@@ -333,10 +402,40 @@ export function ReportAbsencePage() {
       return;
     }
 
+    if (reportType === 'tardy' && expectedArrivalTime) {
+      if (!/^\d{1,2}:\d{2}$/.test(expectedArrivalTime)) {
+        setFeedback({
+          type: 'error',
+          message: 'Please select a valid expected arrival time.',
+        });
+        return;
+      }
+      if (!emailSettings.testMode && !schedule.openAllDayOverride && selectedDateConfig?.isMeeting) {
+        const arrMins = timeToMinutes(expectedArrivalTime);
+        if (arrMins <= timeToMinutes(selectedDateConfig.startTime)) {
+          setFeedback({
+            type: 'error',
+            message: `Expected arrival time for a tardy must be after the meeting starts (${formatTimeHHMM(selectedDateConfig.startTime)}).`,
+          });
+          return;
+        }
+        if (arrMins >= timeToMinutes(selectedDateConfig.endTime)) {
+          setFeedback({
+            type: 'error',
+            message: `Expected arrival time must be before the meeting ends (${formatTimeHHMM(selectedDateConfig.endTime)}). Select Absence if you will miss the entire meeting.`,
+          });
+          return;
+        }
+      }
+    }
+
     if (!reason) {
       setFeedback({
         type: 'error',
-        message: 'Please select a reason for your absence.',
+        message:
+          reportType === 'tardy'
+            ? 'Please select a reason for your tardy.'
+            : 'Please select a reason for your absence.',
       });
       return;
     }
@@ -361,6 +460,8 @@ export function ReportAbsencePage() {
 
     setSubmitting(true);
     try {
+      const submittedType = reportType;
+      const submittedArrival = submittedType === 'tardy' ? expectedArrivalTime : '';
       const createdAbsence = await submitAbsence({
         date: meetingDate,
         memberKey: resolvedMember.key,
@@ -368,6 +469,8 @@ export function ReportAbsencePage() {
         subteam: '',
         reason,
         note,
+        reportType: submittedType,
+        ...(submittedArrival ? { expectedArrivalTime: submittedArrival } : {}),
         schedule,
         allowAnyDate: emailSettings.testMode,
       });
@@ -397,24 +500,33 @@ export function ReportAbsencePage() {
               ? ', test email sent.'
               : ', mentors notified by email.';
           } else if (response.ok && data?.queuedForDigest) {
-            emailSummarySuffix = ', included in the meeting’s mentor absence summary email.';
+            emailSummarySuffix = ', included in the meeting’s mentor notice summary email.';
           }
         } catch (notifyErr: unknown) {
           console.warn('[notify-absence] request failed:', notifyErr);
         }
       } else if (emailSettings.mode !== 'individual') {
-        emailSummarySuffix = ', included in the meeting’s mentor absence summary email.';
+        emailSummarySuffix = ', included in the meeting’s mentor notice summary email.';
       }
 
       setNote('');
+      setExpectedArrivalTime('');
       setFeedback({
         type: 'success',
-        message: `Absence reported for ${resolvedMember.name} on ${formatShortDate(meetingDate)}${emailSummarySuffix}`,
+        message:
+          submittedType === 'tardy'
+            ? `Tardy reported for ${resolvedMember.name} on ${formatShortDate(meetingDate)}${
+                submittedArrival ? ` (expected ${formatTimeHHMM(submittedArrival)})` : ''
+              }${emailSummarySuffix}`
+            : `Absence reported for ${resolvedMember.name} on ${formatShortDate(meetingDate)}${emailSummarySuffix}`,
       });
     } catch (err: unknown) {
       setFeedback({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Unable to submit absence.',
+        message:
+          err instanceof Error
+            ? err.message
+            : `Unable to submit ${reportType === 'tardy' ? 'tardy' : 'absence'}.`,
       });
     } finally {
       setSubmitting(false);
@@ -429,9 +541,11 @@ export function ReportAbsencePage() {
         {/* Main Absence Form Card */}
         <article className="bg-surface border border-outline rounded-lg p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-lg">
           <header className="flex flex-col gap-gutter-xs">
-            <h1 className="font-headline text-headline-lg text-on-surface">Report an Absence</h1>
+            <h1 className="font-headline text-headline-lg text-on-surface">
+              Report an Absence or Tardy
+            </h1>
             <p className="font-body text-body-md text-on-surface-variant text-pretty">
-              Let mentors and leads know ahead of time if you can’t make a meeting ({daysLong}).
+              Let mentors and leads know ahead of time if you’ll miss a meeting or arrive late ({daysLong}).
             </p>
           </header>
 
@@ -463,11 +577,11 @@ export function ReportAbsencePage() {
                       role="alert"
                       className="font-body text-body-sm text-on-surface bg-surface-canvas border border-outline-strong rounded-md px-gutter-md py-2"
                     >
-                      {lockedMember.memberName} is no longer on the team roster. Ask a mentor or admin to reset this device in the Admin Console before submitting an absence.
+                      {lockedMember.memberName} is no longer on the team roster. Ask a mentor or admin to reset this device in the Admin Console before submitting a report.
                     </p>
                   ) : (
                     <p className="font-body text-body-sm text-on-surface-variant">
-                      This device is linked to {selectedRosterMember?.name ?? lockedMember.memberName} for check-in and absence reporting. Picked the wrong name? Ask a mentor or admin to reset this device in the Admin Console.
+                      This device is linked to {selectedRosterMember?.name ?? lockedMember.memberName} for check-in, absence, and tardy reporting. Picked the wrong name? Ask a mentor or admin to reset this device in the Admin Console.
                     </p>
                   )}
                 </div>
@@ -490,11 +604,101 @@ export function ReportAbsencePage() {
                     </span>
                   </button>
                   <p className="font-body text-body-sm text-on-surface-variant">
-                    Once you report an absence or check in, this device will stay linked to your name.
+                    Once you report an absence, tardy, or check in, this device will stay linked to your name.
                   </p>
                 </div>
               )}
             </div>
+
+            {/* Report Type: Absence vs Tardy */}
+            <fieldset className="flex flex-col gap-gutter-xs">
+              <legend className="font-label text-label-md text-on-surface mb-1">Report Type</legend>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+                <label
+                  className={`relative min-h-[56px] p-3.5 rounded-md border cursor-pointer flex items-start gap-gutter-sm transition-colors duration-state-change has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary ${
+                    reportType === 'absence'
+                      ? 'bg-primary-container border-primary text-on-primary-container'
+                      : 'bg-surface border-outline hover:border-outline-strong text-on-surface'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="reportType"
+                    value="absence"
+                    checked={reportType === 'absence'}
+                    onChange={() => {
+                      setReportType('absence');
+                      setFeedback(null);
+                    }}
+                    className="sr-only"
+                  />
+                  <span
+                    className="material-symbols-outlined text-[20px] shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  >
+                    event_busy
+                  </span>
+                  <div className="flex flex-col gap-0.5 flex-1 min-w-0">
+                    <span className="font-label text-label-md flex items-center justify-between gap-2">
+                      <span>Absence</span>
+                      {reportType === 'absence' && (
+                        <span
+                          className="material-symbols-outlined text-[16px]"
+                          aria-hidden="true"
+                        >
+                          check_circle
+                        </span>
+                      )}
+                    </span>
+                    <span className="font-body text-body-sm opacity-85">
+                      Missing the entire meeting
+                    </span>
+                  </div>
+                </label>
+
+                <label
+                  className={`relative min-h-[56px] p-3.5 rounded-md border cursor-pointer flex items-start gap-gutter-sm transition-colors duration-state-change has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary ${
+                    reportType === 'tardy'
+                      ? 'bg-amber-50 border-amber-500 text-amber-950'
+                      : 'bg-surface border-outline hover:border-outline-strong text-on-surface'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="reportType"
+                    value="tardy"
+                    checked={reportType === 'tardy'}
+                    onChange={() => {
+                      setReportType('tardy');
+                      setFeedback(null);
+                    }}
+                    className="sr-only"
+                  />
+                  <span
+                    className="material-symbols-outlined text-[20px] shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  >
+                    schedule
+                  </span>
+                  <div className="flex flex-col gap-0.5 flex-1 min-w-0">
+                    <span className="font-label text-label-md flex items-center justify-between gap-2">
+                      <span>Tardy (Arriving Late)</span>
+                      {reportType === 'tardy' && (
+                        <span
+                          className="material-symbols-outlined text-[16px]"
+                          aria-hidden="true"
+                        >
+                          check_circle
+                        </span>
+                      )}
+                    </span>
+                    <span className="font-body text-body-sm opacity-85">
+                      Arriving late to part of the meeting
+                    </span>
+                  </div>
+                </label>
+              </div>
+            </fieldset>
 
             {/* Meeting Date (Date Picker + Monday/Thursday Quick-Select Pills) */}
             <div className="flex flex-col gap-gutter-sm">
@@ -522,7 +726,7 @@ export function ReportAbsencePage() {
                     science
                   </span>
                   <span className="font-body text-body-sm">
-                    Email Test Mode is active, you can report an absence for any day.
+                    Email Test Mode is active, you can report test absences or tardies on any day.
                   </span>
                 </div>
               )}
@@ -576,6 +780,69 @@ export function ReportAbsencePage() {
                 </button>
               </div>
             </div>
+
+            {/* Expected Arrival Time (Tardy only) */}
+            {reportType === 'tardy' && (
+              <div className="flex flex-col gap-gutter-sm p-gutter-md rounded-md bg-surface-canvas border border-outline">
+                <div className="flex flex-col gap-0.5">
+                  <label
+                    htmlFor="tardy-arrival-time"
+                    className="font-label text-label-md text-on-surface"
+                  >
+                    Expected Arrival Time (Optional)
+                  </label>
+                  <span id="tardy-arrival-hint" className="font-body text-body-sm text-on-surface-variant">
+                    Let mentors know roughly when you expect to arrive
+                    {selectedDateConfig?.isMeeting
+                      ? ` (${formatMeetingDayWindowLabel(meetingDate, schedule)} meeting).`
+                      : '.'}
+                  </span>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-gutter-sm">
+                  <div className="w-full sm:w-64 shrink-0">
+                    <TimePicker
+                      id="tardy-arrival-time"
+                      ariaLabel="Expected arrival time"
+                      placeholder="Select arrival time (optional)"
+                      value={expectedArrivalTime}
+                      defaultPickerTime={suggestedArrivalTime}
+                      allowClear
+                      onChange={(val) => {
+                        setExpectedArrivalTime(val);
+                        setFeedback(null);
+                      }}
+                    />
+                  </div>
+
+                  {quickArrivalOptions.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-gutter-xs">
+                      {quickArrivalOptions.map((opt) => {
+                        const active = expectedArrivalTime === opt.hhmm;
+                        return (
+                          <button
+                            key={opt.hhmm}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              setExpectedArrivalTime(active ? '' : opt.hhmm);
+                              setFeedback(null);
+                            }}
+                            className={`px-3 py-1.5 rounded-full font-label text-label-sm border transition-colors duration-state-change ${
+                              active
+                                ? 'bg-amber-50 border-amber-400 text-amber-950'
+                                : 'bg-surface border-outline hover:border-outline-strong text-on-surface'
+                            }`}
+                          >
+                            {opt.label} ({opt.display})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Reason Options (Excused & Unexcused) */}
             <fieldset className="flex flex-col gap-gutter-md">
@@ -631,7 +898,11 @@ export function ReportAbsencePage() {
                 rows={3}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="Add any context for your subteam lead (e.g., arriving late, covering CAD handoff)..."
+                placeholder={
+                  reportType === 'tardy'
+                    ? 'Add any context for your lead (e.g., bus schedule, tutoring until 4:00 PM)...'
+                    : 'Add any context for your subteam lead (e.g., covering CAD handoff, out of town)...'
+                }
                 className="w-full px-gutter-md py-3 rounded bg-surface border border-outline hover:border-outline-strong text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none transition-colors duration-state-change resize-y"
               />
             </label>
@@ -659,19 +930,25 @@ export function ReportAbsencePage() {
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-3.5 rounded-full bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <span className="font-label text-label-lg">
-                  {submitting ? 'Submitting...' : 'Submit Absence'}
+                  {submitting
+                    ? 'Submitting...'
+                    : reportType === 'tardy'
+                      ? 'Submit Tardy'
+                      : 'Submit Absence'}
                 </span>
               </button>
             </footer>
           </form>
         </article>
  
-        {/* Compact Card: Your Upcoming Absences (Strictly scoped to selected roster member) */}
+        {/* Compact Card: Your Upcoming Notices (Strictly scoped to selected roster member) */}
         <article className="bg-surface border border-outline rounded-lg p-gutter-md sm:p-gutter-lg flex flex-col gap-gutter-md">
           <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
             <div className="flex items-center gap-gutter-sm">
               <h2 className="font-title text-title-md text-on-surface">
-                {resolvedMember.name ? `${resolvedMember.name}’s Upcoming Absences` : 'Your Upcoming Absences'}
+                {resolvedMember.name
+                  ? `${resolvedMember.name}’s Upcoming Notices`
+                  : 'Your Upcoming Absences & Tardies'}
               </h2>
               <span className="font-mono text-mono-sm tabular-nums text-on-surface-variant">
                 {upcomingAbsences.length} reported
@@ -681,17 +958,19 @@ export function ReportAbsencePage() {
 
           {!lockedMember ? (
             <p className="py-gutter-md font-body text-body-sm text-on-surface-variant">
-              Your upcoming absences will appear here after you check in or submit an absence on this device.
+              Your upcoming absences and tardies will appear here after you check in or submit a notice on this device.
             </p>
           ) : upcomingAbsences.length === 0 ? (
             <p className="py-gutter-md font-body text-body-sm text-on-surface-variant">
-              No upcoming absences reported{resolvedMember.name ? ` for ${resolvedMember.name}` : ''}.
+              No upcoming absences or tardies reported{resolvedMember.name ? ` for ${resolvedMember.name}` : ''}.
             </p>
           ) : (
             <ul className="flex flex-col divide-y divide-outline">
               {upcomingAbsences.map((item) => {
                 const { cleanReason } = parseAbsenceClassification(item.reason);
                 const lateAttendance = attendedByDate.get(item.date);
+                const dayLabel = getMeetingDayConfig(item.date, schedule).label || 'Build Meeting';
+                const noticeWord = isTardyRecord(item) ? 'tardy' : 'absence';
                 return (
                 <li
                   key={item.id}
@@ -699,18 +978,23 @@ export function ReportAbsencePage() {
                 >
                   <div className="flex flex-col gap-gutter-xs">
                     <span className="font-mono text-mono-md tabular-nums text-on-surface">
-                      {formatShortDate(item.date)} · Build Meeting
+                      {formatShortDate(item.date)} · {dayLabel}
                     </span>
                     <span className="font-body text-body-sm text-on-surface-variant">
                       {item.note ? `${cleanReason} · ${item.note}` : cleanReason}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-gutter-sm">
+                    <AbsenceTypeBadge
+                      reportType={item.reportType}
+                      expectedArrivalTime={item.expectedArrivalTime}
+                    />
                     <AbsenceStatusBadge reason={item.reason} />
                     {lateAttendance && <LateArrivalBadge enteredAt={lateAttendance.enteredAt} />}
                     {!lateAttendance && (
                       <button
                         type="button"
+                        aria-label={`Cancel ${noticeWord} on ${formatShortDate(item.date)}`}
                         onClick={() => cancelAbsence(item.id)}
                         className="text-on-surface-variant hover:text-on-surface underline underline-offset-4 font-label text-label-sm transition-colors duration-state-change"
                       >
@@ -751,7 +1035,7 @@ export function ReportAbsencePage() {
                 mail
               </span>
               <h2 id="confirm-absence-title" className="font-title text-title-lg text-on-surface">
-                Confirm Absence Report
+                {reportType === 'tardy' ? 'Confirm Tardy Report' : 'Confirm Absence Report'}
               </h2>
             </div>
             <button
@@ -768,10 +1052,18 @@ export function ReportAbsencePage() {
 
           <div className="p-gutter-lg flex flex-col gap-gutter-md">
             <p className="font-body text-body-md text-on-surface">
-              Are you sure you want to submit this absence? This will notify team mentors by email.
+              {reportType === 'tardy'
+                ? 'Are you sure you want to submit this tardy notice? This will notify team mentors by email.'
+                : 'Are you sure you want to submit this absence? This will notify team mentors by email.'}
             </p>
 
             <div className="rounded-md bg-surface-canvas border border-outline p-gutter-md flex flex-col gap-gutter-xs text-body-sm">
+              <div className="flex justify-between gap-gutter-sm">
+                <span className="text-on-surface-variant">Type</span>
+                <span className="font-medium text-on-surface">
+                  {reportType === 'tardy' ? 'Tardy (Arriving Late)' : 'Absence'}
+                </span>
+              </div>
               <div className="flex justify-between gap-gutter-sm">
                 <span className="text-on-surface-variant">Member</span>
                 <span className="font-medium text-on-surface">{resolvedMember.name}</span>
@@ -782,6 +1074,14 @@ export function ReportAbsencePage() {
                   {formatShortDate(meetingDate)} ({meetingDate})
                 </span>
               </div>
+              {reportType === 'tardy' && expectedArrivalTime && (
+                <div className="flex justify-between gap-gutter-sm">
+                  <span className="text-on-surface-variant">Expected Arrival</span>
+                  <span className="font-mono text-mono-sm text-on-surface">
+                    {formatTimeHHMM(expectedArrivalTime)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between gap-gutter-sm">
                 <span className="text-on-surface-variant shrink-0">Reason</span>
                 <span className="font-medium text-on-surface text-right">{reason}</span>
@@ -797,7 +1097,7 @@ export function ReportAbsencePage() {
             <p className="font-body text-body-sm text-on-surface-variant">
               {emailSettings.mode === 'individual'
                 ? 'An email notification will be sent to mentors right away.'
-                : 'Your absence will be included in the mentor absence summary email for this meeting.'}
+                : `Your ${reportType === 'tardy' ? 'tardy' : 'absence'} will be included in the mentor notice summary email for this meeting.`}
             </p>
           </div>
 
@@ -815,7 +1115,7 @@ export function ReportAbsencePage() {
               onClick={handleConfirmedSubmit}
               className="px-gutter-lg py-2 rounded-full bg-primary text-on-primary hover:bg-primary-hover font-label text-label-md transition-colors duration-state-change disabled:opacity-60"
             >
-              Yes, Submit Absence
+              {reportType === 'tardy' ? 'Yes, Submit Tardy' : 'Yes, Submit Absence'}
             </button>
           </footer>
         </div>

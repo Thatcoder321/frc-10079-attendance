@@ -30,12 +30,16 @@ export interface AttendanceRecord {
   updatedAt: number;
 }
 
+export type AbsenceReportType = 'absence' | 'tardy';
+
 export interface AbsenceRecord {
   id: string;
   date: string; // YYYY-MM-DD
   memberKey: string;
   memberName: string;
   subteam: string;
+  reportType?: AbsenceReportType; // Defaults to 'absence' for existing records
+  expectedArrivalTime?: string; // Optional "HH:MM" for tardies
   reason: string;
   note: string;
   createdAt: number;

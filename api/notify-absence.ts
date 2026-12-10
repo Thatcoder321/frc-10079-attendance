@@ -84,6 +84,8 @@ interface AbsenceDoc {
   id: string;
   date: string;
   memberName: string;
+  reportType: 'absence' | 'tardy';
+  expectedArrivalTime: string;
   reason: string;
   note: string;
   createdAt: number;
@@ -131,6 +133,7 @@ const DEFAULT_DATE_OVERRIDES: DateScheduleOverride[] = [
 
 const ABSENCE_ID_PATTERN = /^[A-Za-z0-9_-]{6,160}$/;
 const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_HHMM_PATTERN = /^\d{1,2}:\d{2}$/;
 const ABSENCE_FRESHNESS_PAST_MS = 5 * 60 * 1000;
 const ABSENCE_FRESHNESS_FUTURE_MS = 60 * 1000;
 const NOTIFIED_ABSENCE_TTL_MS = 15 * 60 * 1000;
@@ -275,6 +278,36 @@ function escapeHtml(value: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function formatTimeHHMM(hhmm: string): string {
+  const match = hhmm.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return hhmm;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+    return hhmm;
+  }
+  const period = hours >= 12 ? 'PM' : 'AM';
+  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
+  return `${hour12}:${String(minutes).padStart(2, '0')} ${period}`;
+}
+
+function normalizeArrivalTime(raw: string | undefined): string {
+  const trimmed = raw?.trim() ?? '';
+  if (!TIME_HHMM_PATTERN.test(trimmed)) return '';
+  const [hStr, mStr] = trimmed.split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return '';
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function formatNoticeTypeLabel(item: Pick<AbsenceDoc, 'reportType' | 'expectedArrivalTime'>): string {
+  if (item.reportType !== 'tardy') return 'Absence';
+  return item.expectedArrivalTime
+    ? `Tardy (Est. ${formatTimeHHMM(item.expectedArrivalTime)})`
+    : 'Tardy';
 }
 
 function getAllConfiguredRecipients(): string[] {
@@ -527,10 +560,16 @@ async function fetchAbsencesForDate(projectId: string, targetDate: string): Prom
   return allDocs
     .map((doc) => {
       const f = doc.fields ?? {};
+      const reportType: 'absence' | 'tardy' =
+        f.reportType?.stringValue?.trim() === 'tardy' ? 'tardy' : 'absence';
+      const expectedArrivalTime =
+        reportType === 'tardy' ? normalizeArrivalTime(f.expectedArrivalTime?.stringValue) : '';
       return {
         id: doc.name.split('/').pop() ?? doc.name,
         date: f.date?.stringValue?.trim() ?? '',
         memberName: f.memberName?.stringValue?.trim() ?? '',
+        reportType,
+        expectedArrivalTime,
         reason: f.reason?.stringValue?.trim() ?? 'Other',
         note: f.note?.stringValue?.trim() ?? '',
         createdAt: Number(f.createdAt?.integerValue ?? '0') || 0,
@@ -611,20 +650,32 @@ function buildDigestContent(
 ): { subject: string; text: string; html: string } {
   const readableDate = formatReadableDate(targetDate);
   const prefix = testMode ? '[TEST] ' : '';
-  const countLabel = `${absences.length} ${absences.length === 1 ? 'student' : 'students'} absent`;
-  const subject = `${prefix}Team 10079 Absences (${targetDate}) · ${countLabel}`;
+  const tardyCount = absences.filter((a) => a.reportType === 'tardy').length;
+  const absenceCount = absences.length - tardyCount;
+
+  let subjectTitle = 'Absences';
+  let countLabel = `${absenceCount} ${absenceCount === 1 ? 'student' : 'students'} absent`;
+  if (tardyCount > 0 && absenceCount > 0) {
+    subjectTitle = 'Absences & Tardies';
+    countLabel = `${absenceCount} absent, ${tardyCount} tardy`;
+  } else if (tardyCount > 0) {
+    subjectTitle = 'Tardies';
+    countLabel = `${tardyCount} ${tardyCount === 1 ? 'student' : 'students'} tardy`;
+  }
+
+  const subject = `${prefix}Team 10079 ${subjectTitle} (${targetDate}) · ${countLabel}`;
 
   const textLines = [
-    `${prefix}FRC Team 10079: Meeting Absence Summary`,
+    `${prefix}FRC Team 10079: Meeting Absence & Tardy Summary`,
     `Meeting Date: ${readableDate} (${targetDate})`,
-    `Total Reported: ${absences.length}`,
+    `Summary: ${countLabel}`,
     '',
     ...(absences.length > 0
       ? absences.map(
           (item, i) =>
-            `${i + 1}. ${item.memberName}: ${item.reason}${item.note ? ` (${item.note})` : ''}`
+            `${i + 1}. ${item.memberName} [${formatNoticeTypeLabel(item)}]: ${item.reason}${item.note ? ` (${item.note})` : ''}`
         )
-      : ['No absences reported for this date (sent in Email Test Mode).']),
+      : ['No absences or tardies reported for this date (sent in Email Test Mode).']),
   ];
 
   const rowsHtml =
@@ -634,17 +685,20 @@ function buildDigestContent(
             (item) => `
           <tr>
             <td style="padding: 10px 12px; border-bottom: 1px solid #E5E7EB; font-weight: 600; color: #0A0A0A;">${escapeHtml(item.memberName)}</td>
+            <td style="padding: 10px 12px; border-bottom: 1px solid #E5E7EB; color: ${
+              item.reportType === 'tardy' ? '#92400E' : '#374151'
+            }; font-weight: 600;">${escapeHtml(formatNoticeTypeLabel(item))}</td>
             <td style="padding: 10px 12px; border-bottom: 1px solid #E5E7EB; color: #0A0A0A;">${escapeHtml(item.reason)}</td>
             <td style="padding: 10px 12px; border-bottom: 1px solid #E5E7EB; color: #5F6368;">${item.note ? escapeHtml(item.note) : '—'}</td>
           </tr>`
           )
           .join('')
-      : `<tr><td colspan="3" style="padding: 14px 12px; color: #5F6368;">No absences reported for this date (Email Test Mode verification).</td></tr>`;
+      : `<tr><td colspan="4" style="padding: 14px 12px; color: #5F6368;">No absences or tardies reported for this date (Email Test Mode verification).</td></tr>`;
 
   const html = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0A0A0A; max-width: 640px; margin: 0 auto; padding: 24px; border: 1px solid #D9DCE0; border-radius: 12px; background: #FFFFFF;">
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0A0A0A; max-width: 680px; margin: 0 auto; padding: 24px; border: 1px solid #D9DCE0; border-radius: 12px; background: #FFFFFF;">
       <p style="margin: 0 0 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #1A73E8;">
-        ${testMode ? 'TEST MODE · ' : ''}FRC Team 10079 · Mass Absence Summary
+        ${testMode ? 'TEST MODE · ' : ''}FRC Team 10079 · Mass Notice Summary
       </p>
       <h2 style="margin: 0 0 4px; font-size: 20px; color: #0A0A0A;">${escapeHtml(readableDate)}</h2>
       <p style="margin: 0 0 18px; font-size: 14px; color: #5F6368;">${escapeHtml(countLabel)}</p>
@@ -652,6 +706,7 @@ function buildDigestContent(
         <thead>
           <tr style="background: #F7F9FC; text-align: left;">
             <th style="padding: 10px 12px; border-bottom: 1px solid #D9DCE0; font-size: 12px; color: #5F6368;">Member</th>
+            <th style="padding: 10px 12px; border-bottom: 1px solid #D9DCE0; font-size: 12px; color: #5F6368;">Type</th>
             <th style="padding: 10px 12px; border-bottom: 1px solid #D9DCE0; font-size: 12px; color: #5F6368;">Reason</th>
             <th style="padding: 10px 12px; border-bottom: 1px solid #D9DCE0; font-size: 12px; color: #5F6368;">Notes</th>
           </tr>
@@ -802,7 +857,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         res.status(200).json({
           sent: false,
           reason: 'no_absences',
-          error: `No absences have been reported for ${targetDate} yet.`,
+          error: `No absences or tardies have been reported for ${targetDate} yet.`,
         });
         return;
       }
@@ -900,6 +955,10 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   const memberKey = f.memberKey?.stringValue?.trim() ?? '';
   const storedMemberName = f.memberName?.stringValue?.trim() ?? '';
   const date = f.date?.stringValue?.trim() ?? '';
+  const reportType: 'absence' | 'tardy' =
+    f.reportType?.stringValue?.trim() === 'tardy' ? 'tardy' : 'absence';
+  const expectedArrivalTime =
+    reportType === 'tardy' ? normalizeArrivalTime(f.expectedArrivalTime?.stringValue) : '';
   const reason = f.reason?.stringValue?.trim() ?? '';
   const note = f.note?.stringValue?.trim() ?? '';
   const createdAt =
@@ -966,19 +1025,26 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     return;
   }
 
-  const memberDateKey = `${memberKey}_${date}`;
+  const memberDateKey = `${memberKey}_${date}_${reportType}`;
   if (RECENT_MEMBER_DATE_NOTIFIES.has(memberDateKey)) {
     res.status(200).json({ sent: false, duplicate: true });
     return;
   }
 
+  const isTardy = reportType === 'tardy';
   const prefix = settings.testMode ? '[TEST] ' : '';
-  const subject = `${prefix}Team 10079 Absence: ${memberName} (${date})`;
+  const subject = isTardy
+    ? `${prefix}Team 10079 Tardy: ${memberName} (${date})`
+    : `${prefix}Team 10079 Absence: ${memberName} (${date})`;
   const textLines = [
-    `${prefix}FRC Team 10079 Absence Notification`,
+    `${prefix}FRC Team 10079 ${isTardy ? 'Tardy' : 'Absence'} Notification`,
     '',
     `Member: ${memberName}`,
+    `Type: ${isTardy ? 'Tardy (Arriving Late)' : 'Absence'}`,
     `Meeting Date: ${date}`,
+    ...(isTardy && expectedArrivalTime
+      ? [`Expected Arrival: ${formatTimeHHMM(expectedArrivalTime)}`]
+      : []),
     `Reason: ${reason}`,
     ...(note ? [`Notes: ${note}`] : []),
   ];
@@ -986,15 +1052,33 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
   const htmlBody = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0A0A0A; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #D9DCE0; border-radius: 12px;">
-      <p style="margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #1A73E8;">
-        ${settings.testMode ? 'TEST MODE · ' : ''}FRC Team 10079 · Absence Notice
+      <p style="margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: ${
+        isTardy ? '#92400E' : '#1A73E8'
+      };">
+        ${settings.testMode ? 'TEST MODE · ' : ''}FRC Team 10079 · ${
+          isTardy ? 'Tardy Notice' : 'Absence Notice'
+        }
       </p>
       <h2 style="margin: 0 0 16px; font-size: 20px; color: #0A0A0A;">${escapeHtml(memberName)}</h2>
       <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
         <tr>
-          <td style="padding: 8px 0; color: #5F6368; width: 130px;">Meeting Date</td>
+          <td style="padding: 8px 0; color: #5F6368; width: 140px;">Notice Type</td>
+          <td style="padding: 8px 0; font-weight: 600;">${
+            isTardy ? 'Tardy (Arriving Late)' : 'Absence'
+          }</td>
+        </tr>
+        <tr>
+          <td style="padding: 8px 0; color: #5F6368;">Meeting Date</td>
           <td style="padding: 8px 0; font-weight: 600;">${escapeHtml(date)}</td>
         </tr>
+        ${
+          isTardy && expectedArrivalTime
+            ? `<tr>
+          <td style="padding: 8px 0; color: #5F6368;">Expected Arrival</td>
+          <td style="padding: 8px 0; font-weight: 600;">${escapeHtml(formatTimeHHMM(expectedArrivalTime))}</td>
+        </tr>`
+            : ''
+        }
         <tr>
           <td style="padding: 8px 0; color: #5F6368;">Reason</td>
           <td style="padding: 8px 0; font-weight: 600;">${escapeHtml(reason)}</td>

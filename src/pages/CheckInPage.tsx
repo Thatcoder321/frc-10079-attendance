@@ -30,6 +30,7 @@ import {
   getNextMeetingDateKey,
   getTimeUntilMidnight,
   isAttendanceLate,
+  isTardyRecord,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import { isFirebaseConfigured } from '../lib/firebase';
@@ -232,6 +233,7 @@ export function CheckInPage() {
   }, [memberRecord, memberAbsenceToday]);
 
   const isForceSignedOut = Boolean(memberRecord?.status === 'left' && memberRecord?.forceSignedOut);
+  const isTardyToday = isTardyRecord(memberAbsenceToday);
   const isLateToday = isAttendanceLate(memberRecord, memberAbsenceToday);
   const enteredText = formatTime(memberRecord?.enteredAt ?? null);
   const leftText = formatTime(memberRecord?.leftAt ?? null);
@@ -299,7 +301,9 @@ export function CheckInPage() {
       setFeedback({
         type: 'success',
         message: isLateArrival
-          ? `${updated.memberName} marked present (late after reported absence) at ${formatTime(updated.enteredAt)}.`
+          ? isTardyToday
+            ? `${updated.memberName} marked present (tardy · late arrival) at ${formatTime(updated.enteredAt)}.`
+            : `${updated.memberName} marked present (late after reported absence) at ${formatTime(updated.enteredAt)}.`
           : `${updated.memberName} checked in at ${formatTime(updated.enteredAt)}.`,
       });
     } catch (err: unknown) {
@@ -453,6 +457,7 @@ export function CheckInPage() {
               status={currentStatus}
               forceSignedOut={isForceSignedOut}
               arrivedLate={isLateToday}
+              labelOverride={currentStatus === 'absent' && isTardyToday ? 'Tardy Reported' : undefined}
               endTimeLabel={endLabel}
               forceSignOutTimeLabel={forceLabel}
             />
@@ -485,7 +490,13 @@ export function CheckInPage() {
                 info
               </span>
               <p className="font-body text-body-sm">
-                You have an absence reported for today. If you still made it to the meeting, verify with QR or PIN below to be marked present (late arrival).
+                {isTardyToday
+                  ? `You reported a tardy for today${
+                      memberAbsenceToday?.expectedArrivalTime
+                        ? ` (expected around ${formatTimeHHMM(memberAbsenceToday.expectedArrivalTime)})`
+                        : ''
+                    }. Verify with QR or PIN below when you arrive to check in (late arrival).`
+                  : 'You have an absence reported for today. If you still made it to the meeting, verify with QR or PIN below to be marked present (late arrival).'}
               </p>
             </div>
           )}
@@ -626,7 +637,9 @@ export function CheckInPage() {
                         ? 'Left Building (Late)'
                         : 'Left Building'
                     : currentStatus === 'absent'
-                      ? 'Absence Reported'
+                      ? isTardyToday
+                        ? 'Tardy Reported'
+                        : 'Absence Reported'
                       : 'Not Checked In'}
               </span>
               <span className="font-body text-body-sm text-on-surface-variant">·</span>

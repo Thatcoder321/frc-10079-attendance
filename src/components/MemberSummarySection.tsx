@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AbsenceExcuseButton } from './AbsenceExcuseButton';
 import { RosterPickerDialog } from './RosterPickerDialog';
-import { AbsenceStatusBadge, LateArrivalBadge, StatusBadge } from './StatusBadge';
+import {
+  AbsenceStatusBadge,
+  AbsenceTypeBadge,
+  LateArrivalBadge,
+  StatusBadge,
+} from './StatusBadge';
 import {
   cancelAbsence,
   deleteAttendanceRecord,
@@ -16,8 +21,10 @@ import {
   formatShortDate,
   formatTime,
   formatTimeHHMM,
+  getAbsenceReportLabel,
   getMeetingWindow,
   isAttendanceLate,
+  isTardyRecord,
   parseAbsenceClassification,
 } from '../lib/dateUtils';
 import { formatMinutesLabel, getRecordDurationMinutes } from '../lib/memberStats';
@@ -171,6 +178,8 @@ export function MemberSummarySection({
       timedMeetingsCount > 0 ? Math.round(totalMinutes / timedMeetingsCount) : null;
     const pastAbsencesCount = memberAbsences.filter((a) => a.date < todayKey).length;
     const upcomingAbsencesCount = memberAbsences.length - pastAbsencesCount;
+    const tardiesCount = memberAbsences.filter((a) => isTardyRecord(a)).length;
+    const absencesOnlyCount = memberAbsences.length - tardiesCount;
 
     return {
       websiteMeetingsCount,
@@ -183,6 +192,8 @@ export function MemberSummarySection({
       lastAttendedDate: attendedRecords[0]?.date ?? '',
       pastAbsencesCount,
       upcomingAbsencesCount,
+      absencesOnlyCount,
+      tardiesCount,
     };
   }, [attendedRecords, memberAbsences, nowMs, rosterMember?.pastMeetingsCount, schedule, todayKey]);
 
@@ -231,6 +242,7 @@ export function MemberSummarySection({
         formatShortDate(item.date),
         formatDisplayDate(item.date),
         formatPickerDateLabel(item.date),
+        getAbsenceReportLabel(item),
         item.reason,
         item.note,
       ]
@@ -394,7 +406,7 @@ export function MemberSummarySection({
 
             <article className="bg-surface-canvas border border-outline rounded-md p-gutter-md flex flex-col gap-1">
               <span className="font-label text-label-sm text-on-surface-variant">
-                Reported Absences
+                Absences &amp; Tardies
               </span>
               <span className="font-mono text-headline-lg tabular-nums text-on-surface">
                 {memberAbsences.length}
@@ -402,7 +414,11 @@ export function MemberSummarySection({
               <span className="font-body text-body-sm text-on-surface-variant">
                 {memberAbsences.length === 0
                   ? 'None reported'
-                  : `${summaryStats.pastAbsencesCount} past · ${summaryStats.upcomingAbsencesCount} upcoming`}
+                  : `${summaryStats.absencesOnlyCount} ${
+                      summaryStats.absencesOnlyCount === 1 ? 'absence' : 'absences'
+                    } · ${summaryStats.tardiesCount} ${
+                      summaryStats.tardiesCount === 1 ? 'tardy' : 'tardies'
+                    }`}
               </span>
             </article>
           </div>
@@ -504,13 +520,20 @@ export function MemberSummarySection({
                   <tbody className="divide-y divide-outline">
                     {filteredMeetings.map((rec) => {
                       const isForced = Boolean(rec.status === 'left' && rec.forceSignedOut);
-                      const isLate = isAttendanceLate(rec, absencesByDate.get(rec.date));
+                      const matchingNotice = absencesByDate.get(rec.date);
+                      const isLate = isAttendanceLate(rec, matchingNotice);
                       const baseMethod = rec.imported
                         ? 'Imported (Past)'
                         : formatMethodLabel(rec.method);
                       const notes = [baseMethod];
                       if (isForced) notes.push(`Force sign-out (${forceLabel})`);
-                      if (isLate) notes.push('Signed in late (had absence)');
+                      if (isLate) {
+                        notes.push(
+                          isTardyRecord(matchingNotice)
+                            ? 'Signed in late (reported tardy)'
+                            : 'Signed in late (had absence)'
+                        );
+                      }
                       const methodText = notes.join(' · ');
                       const cappedEnd = Math.min(
                         nowMs,
@@ -625,7 +648,7 @@ export function MemberSummarySection({
                   {absencesExpanded ? 'expand_less' : 'expand_more'}
                 </span>
                 <h4 className="font-title text-title-md text-on-surface">
-                  Member Absences (Past &amp; Upcoming)
+                  Member Absences &amp; Tardies (Past &amp; Upcoming)
                 </h4>
                 <span className="px-2 py-0.5 rounded-full bg-surface border border-outline font-mono text-mono-sm tabular-nums text-on-surface-variant">
                   {filteredAbsences.length}
@@ -678,8 +701,8 @@ export function MemberSummarySection({
                       type="search"
                       value={absenceSearch}
                       onChange={(e) => setAbsenceSearch(e.target.value)}
-                      placeholder="Search absence date or reason..."
-                      aria-label="Search member absences"
+                      placeholder="Search date, type, or reason..."
+                      aria-label="Search member absences and tardies"
                       className="w-full pl-9 pr-3 py-1.5 rounded-full bg-surface border border-outline text-body-sm text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none"
                     />
                   </search>
@@ -690,8 +713,8 @@ export function MemberSummarySection({
             {absencesExpanded && (filteredAbsences.length === 0 ? (
               <p className="p-gutter-lg text-center font-body text-body-sm text-on-surface-variant">
                 {memberAbsences.length === 0
-                  ? `No absences reported for ${displayName}.`
-                  : 'No absences match this filter.'}
+                  ? `No absences or tardies reported for ${displayName}.`
+                  : 'No absences or tardies match this filter.'}
               </p>
             ) : (
               <ul className="divide-y divide-outline max-h-72 overflow-y-auto">
@@ -700,6 +723,7 @@ export function MemberSummarySection({
                   const isToday = item.date === todayKey;
                   const { cleanReason } = parseAbsenceClassification(item.reason);
                   const lateAttendance = attendedByDate.get(item.date);
+                  const noticeWord = isTardyRecord(item) ? 'tardy' : 'absence';
                   return (
                     <li
                       key={item.id}
@@ -715,6 +739,10 @@ export function MemberSummarySection({
                           >
                             {formatShortDate(item.date)} ({item.date})
                           </button>
+                          <AbsenceTypeBadge
+                            reportType={item.reportType}
+                            expectedArrivalTime={item.expectedArrivalTime}
+                          />
                           <AbsenceStatusBadge reason={item.reason} />
                           {lateAttendance && (
                             <LateArrivalBadge enteredAt={lateAttendance.enteredAt} />
@@ -741,11 +769,11 @@ export function MemberSummarySection({
                         <AbsenceExcuseButton absence={item} adminEmail={adminEmail} />
                         <button
                           type="button"
-                          aria-label={`Delete absence on ${item.date} for ${item.memberName}`}
+                          aria-label={`Delete ${noticeWord} on ${item.date} for ${item.memberName}`}
                           onClick={() => {
                             if (
                               !window.confirm(
-                                `Delete absence notice on ${formatShortDate(item.date)} for ${item.memberName}?`
+                                `Delete ${noticeWord} notice on ${formatShortDate(item.date)} for ${item.memberName}?`
                               )
                             ) {
                               return;

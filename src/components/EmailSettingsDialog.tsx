@@ -8,6 +8,7 @@ import {
   formatShortDate,
   getLocalDateKey,
   getUpcomingMeetingDateKey,
+  isTardyRecord,
 } from '../lib/dateUtils';
 import type {
   AbsenceEmailMode,
@@ -115,6 +116,13 @@ export function EmailSettingsDialog({
     [absences, targetDate]
   );
 
+  const tardiesForTargetDateCount = useMemo(
+    () => absencesForTargetDate.filter((a) => isTardyRecord(a)).length,
+    [absencesForTargetDate]
+  );
+  const absencesOnlyForTargetDateCount =
+    absencesForTargetDate.length - tardiesForTargetDateCount;
+
   const recipientPreview =
     testMode && testModeOnlyMe
       ? 'nethul2011@gmail.com only'
@@ -179,7 +187,7 @@ export function EmailSettingsDialog({
         <header className="px-gutter-lg py-gutter-md border-b border-outline flex items-center justify-between gap-gutter-md">
           <div>
             <h2 id="email-settings-dialog-title" className="font-title text-title-lg text-on-surface">
-              Absence Email Settings
+              Absence &amp; Tardy Email Settings
             </h2>
             <p className="font-body text-body-sm text-on-surface-variant">
               Control mass digest vs. individual emails and test mode recipients.
@@ -355,9 +363,17 @@ export function EmailSettingsDialog({
 
               <div className="flex flex-col items-start sm:items-end gap-gutter-xs">
                 <span className="font-body text-body-sm text-on-surface-variant">
-                  {absencesForTargetDate.length}{' '}
-                  {absencesForTargetDate.length === 1 ? 'absence' : 'absences'} reported for{' '}
-                  {formatShortDate(targetDate)}
+                  {absencesForTargetDate.length === 0
+                    ? `0 absences or tardies reported for ${formatShortDate(targetDate)}`
+                    : `${absencesOnlyForTargetDateCount} ${
+                        absencesOnlyForTargetDateCount === 1 ? 'absence' : 'absences'
+                      }${
+                        tardiesForTargetDateCount > 0
+                          ? `, ${tardiesForTargetDateCount} ${
+                              tardiesForTargetDateCount === 1 ? 'tardy' : 'tardies'
+                            }`
+                          : ''
+                      } reported for ${formatShortDate(targetDate)}`}
                 </span>
                 <button
                   type="button"

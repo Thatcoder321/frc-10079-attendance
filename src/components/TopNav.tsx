@@ -52,7 +52,7 @@ export function TopNav() {
                 }
               >
                 <span className="font-label text-label-lg whitespace-nowrap">
-                  Report Absence
+                  Absence / Tardy
                 </span>
               </NavLink>
               <NavLink
@@ -108,7 +108,7 @@ export function TopNav() {
                   : 'py-2.5 px-1 inline-flex items-center justify-center border-b-2 border-transparent text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change'
               }
             >
-              <span className="font-label text-label-sm whitespace-nowrap">Report Absence</span>
+              <span className="font-label text-label-sm whitespace-nowrap">Absence / Tardy</span>
             </NavLink>
             <NavLink
               to="/stats"

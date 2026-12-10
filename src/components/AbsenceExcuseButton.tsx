@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { excuseAbsence, revertAbsenceExcuse } from '../lib/attendanceService';
-import { parseAbsenceClassification } from '../lib/dateUtils';
+import { isTardyRecord, parseAbsenceClassification } from '../lib/dateUtils';
 import type { AbsenceRecord } from '../types/attendance';
 
 interface AbsenceExcuseButtonProps {
@@ -14,13 +14,14 @@ export function AbsenceExcuseButton({
 }: AbsenceExcuseButtonProps) {
   const [pending, setPending] = useState(false);
   const { classification } = parseAbsenceClassification(absence.reason);
+  const noticeWord = isTardyRecord(absence) ? 'tardy' : 'absence';
 
   if (classification !== 'excused') {
     return (
       <button
         type="button"
         disabled={pending}
-        aria-label={`Excuse absence on ${absence.date} for ${absence.memberName}`}
+        aria-label={`Excuse ${noticeWord} on ${absence.date} for ${absence.memberName}`}
         onClick={async () => {
           setPending(true);
           try {

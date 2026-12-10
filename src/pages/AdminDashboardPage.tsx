@@ -14,7 +14,12 @@ import { MemberSummarySection } from '../components/MemberSummarySection';
 import { RosterDialog } from '../components/RosterDialog';
 import { ScheduleDialog } from '../components/ScheduleDialog';
 import { AbsenceExcuseButton } from '../components/AbsenceExcuseButton';
-import { AbsenceStatusBadge, LateArrivalBadge, StatusBadge } from '../components/StatusBadge';
+import {
+  AbsenceStatusBadge,
+  AbsenceTypeBadge,
+  LateArrivalBadge,
+  StatusBadge,
+} from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useSchedule } from '../context/ScheduleContext';
 import {
@@ -48,6 +53,7 @@ import {
   getMeetingWindow,
   getTimeUntilMidnight,
   isAttendanceLate,
+  isTardyRecord,
   parseAbsenceClassification,
   useCurrentDateKey,
 } from '../lib/dateUtils';
@@ -121,6 +127,7 @@ export function AdminDashboardPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<FilterStatus>('all');
   const [showAllAbsences, setShowAllAbsences] = useState(false);
+  const [noticeTypeFilter, setNoticeTypeFilter] = useState<'all' | 'absence' | 'tardy'>('all');
   const fullscreenDialogRef = useRef<CheckInFullscreenHandle>(null);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -297,10 +304,17 @@ export function AdminDashboardPage() {
     for (const r of records) {
       const baseMethod = r.imported ? 'Imported (Past)' : formatMethodLabel(r.method);
       const isForced = Boolean(r.status === 'left' && r.forceSignedOut);
-      const isLate = isAttendanceLate(r, absenceByMemberForSelectedDate.get(r.memberKey));
+      const matchingNotice = absenceByMemberForSelectedDate.get(r.memberKey);
+      const isLate = isAttendanceLate(r, matchingNotice);
       const notes = [baseMethod];
       if (isForced) notes.push(`Force sign-out (${forceLabel})`);
-      if (isLate) notes.push('Signed in late (had absence)');
+      if (isLate) {
+        notes.push(
+          isTardyRecord(matchingNotice)
+            ? 'Signed in late (reported tardy)'
+            : 'Signed in late (had absence)'
+        );
+      }
 
       map.set(r.memberKey, {
         id: r.id,
@@ -335,9 +349,20 @@ export function AdminDashboardPage() {
         if (row.forceSignedOut) forceSignedOutCount++;
       }
     }
-    const absent = absences.filter(
-      (a) => a.date === selectedDate && !existingAttendanceMemberKeys.has(a.memberKey)
-    ).length;
+    const latestUncheckedNoticeByMember = new Map<string, AbsenceRecord>();
+    for (const a of absences) {
+      if (a.date !== selectedDate || existingAttendanceMemberKeys.has(a.memberKey)) continue;
+      const existing = latestUncheckedNoticeByMember.get(a.memberKey);
+      if (!existing || a.createdAt >= existing.createdAt) {
+        latestUncheckedNoticeByMember.set(a.memberKey, a);
+      }
+    }
+    let absent = 0;
+    let pendingTardies = 0;
+    for (const notice of latestUncheckedNoticeByMember.values()) {
+      if (isTardyRecord(notice)) pendingTardies++;
+      else absent++;
+    }
     const total = Math.max(1, mergedRows.length + absent, members.length);
     return {
       inBuilding,
@@ -345,6 +370,7 @@ export function AdminDashboardPage() {
       forceSignedOutCount,
       lateCount,
       absent,
+      pendingTardies,
       totalAccounted: mergedRows.length,
       inPct: Math.min(100, Math.round((inBuilding / total) * 100)),
       leftPct: Math.min(100, Math.round((checkedOut / total) * 100)),
@@ -373,14 +399,19 @@ export function AdminDashboardPage() {
   }, [mergedRows, searchQuery, statusFilter]);
 
   const upcomingAbsences = useMemo(() => {
-    const list = showAllAbsences
+    const base = showAllAbsences
       ? [...absences]
       : absences.filter((a) => a.date >= todayKey);
+    const list = base.filter((a) => {
+      if (noticeTypeFilter === 'absence') return !isTardyRecord(a);
+      if (noticeTypeFilter === 'tardy') return isTardyRecord(a);
+      return true;
+    });
     return list.sort((a, b) => {
       const dateCmp = a.date.localeCompare(b.date);
       return dateCmp !== 0 ? dateCmp : a.memberName.localeCompare(b.memberName);
     });
-  }, [absences, showAllAbsences, todayKey]);
+  }, [absences, noticeTypeFilter, showAllAbsences, todayKey]);
 
   const futureAbsenceCount = useMemo(
     () => absences.filter((a) => a.date > todayKey).length,
@@ -1014,13 +1045,22 @@ export function AdminDashboardPage() {
                   <span className="font-label text-label-md text-on-surface-variant">
                     Reported Absences
                   </span>
+                  {stats.pendingTardies > 0 && (
+                    <a
+                      href="#upcoming-absences-section"
+                      onClick={() => setAbsencesLogExpanded(true)}
+                      className="font-body text-body-sm text-amber-800 hover:underline underline-offset-4"
+                    >
+                      {stats.pendingTardies} {stats.pendingTardies === 1 ? 'tardy' : 'tardies'} expected
+                    </a>
+                  )}
                   {futureAbsenceCount > 0 && (
                     <a
                       href="#upcoming-absences-section"
                       onClick={() => setAbsencesLogExpanded(true)}
                       className="font-body text-body-sm text-on-primary-container hover:underline underline-offset-4"
                     >
-                      {futureAbsenceCount} upcoming for future meetings
+                      {futureAbsenceCount} upcoming notices
                     </a>
                   )}
                 </div>
@@ -1467,19 +1507,49 @@ export function AdminDashboardPage() {
               <div className="flex flex-col gap-gutter-xs">
                 <div className="flex items-center gap-gutter-sm">
                   <h2 id="upcoming-absences-heading" className="font-title text-title-lg text-on-surface">
-                    {showAllAbsences ? 'All Reported Absences' : 'Upcoming Reported Absences'}
+                    {showAllAbsences ? 'All Reported Absences & Tardies' : 'Upcoming Absences & Tardies'}
                   </h2>
                   <span className="px-2.5 py-0.5 rounded-full bg-surface-canvas border border-outline font-mono text-mono-sm tabular-nums text-on-surface-variant">
                     {upcomingAbsences.length}
                   </span>
                 </div>
                 <p className="font-body text-body-sm text-on-surface-variant">
-                  Future and today’s advance absence notices submitted by team members.
+                  Advance absence and tardy notices submitted by team members.
                 </p>
               </div>
             </button>
 
             <div className="flex flex-wrap items-center gap-gutter-sm">
+              <div
+                role="group"
+                aria-label="Filter notices by type"
+                className="flex items-center gap-1"
+              >
+                {(
+                  [
+                    { key: 'all', label: 'All' },
+                    { key: 'absence', label: 'Absences' },
+                    { key: 'tardy', label: 'Tardies' },
+                  ] as const
+                ).map((tab) => {
+                  const active = noticeTypeFilter === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setNoticeTypeFilter(tab.key)}
+                      className={
+                        active
+                          ? 'px-3 py-1.5 rounded-full bg-primary text-on-primary font-label text-label-sm transition-colors duration-state-change'
+                          : 'px-3 py-1.5 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong font-label text-label-sm transition-colors duration-state-change'
+                      }
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
               <span className="px-3 py-1.5 rounded-full bg-surface-canvas border border-outline font-label text-label-sm text-on-surface-variant">
                 {emailSettings.mode === 'digest' ? 'Mass Email Mode' : 'Individual Email Mode'}
                 {emailSettings.testMode ? ' · Test Mode' : ''}
@@ -1499,7 +1569,7 @@ export function AdminDashboardPage() {
                 onClick={() => setShowAllAbsences((prev) => !prev)}
                 className="inline-flex items-center px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline hover:border-outline-strong hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change"
               >
-                {showAllAbsences ? 'Upcoming only' : 'Show past absences'}
+                {showAllAbsences ? 'Upcoming only' : 'Show past'}
               </button>
             </div>
           </div>
@@ -1528,13 +1598,20 @@ export function AdminDashboardPage() {
                   <tr>
                     <td colSpan={4} className="py-gutter-xl px-gutter-lg text-center">
                       <p className="font-body text-body-md text-on-surface-variant">
-                        No {showAllAbsences ? '' : 'upcoming '}absences reported.
+                        No {showAllAbsences ? '' : 'upcoming '}
+                        {noticeTypeFilter === 'tardy'
+                          ? 'tardies'
+                          : noticeTypeFilter === 'absence'
+                            ? 'absences'
+                            : 'absences or tardies'}{' '}
+                        reported.
                       </p>
                     </td>
                   </tr>
                 ) : (
                   upcomingAbsences.map((item) => {
                     const { cleanReason } = parseAbsenceClassification(item.reason);
+                    const noticeWord = isTardyRecord(item) ? 'tardy' : 'absence';
                     const lateAttendance =
                       item.date === selectedDate
                         ? presentByMemberForSelectedDate.get(item.memberKey) ?? null
@@ -1565,7 +1642,7 @@ export function AdminDashboardPage() {
                         <button
                           type="button"
                           onClick={() => jumpToMemberSummary(item.memberKey, item.memberName)}
-                          title="View member summary & absence history"
+                          title="View member summary & notice history"
                           className="font-body text-body-md text-on-surface font-medium hover:text-on-primary-container hover:underline underline-offset-4 text-left"
                         >
                           {item.memberName}
@@ -1580,6 +1657,10 @@ export function AdminDashboardPage() {
                       <td className="py-3.5 px-gutter-md sm:px-gutter-lg">
                         <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
                           <div className="flex flex-wrap items-center gap-gutter-xs">
+                            <AbsenceTypeBadge
+                              reportType={item.reportType}
+                              expectedArrivalTime={item.expectedArrivalTime}
+                            />
                             <AbsenceStatusBadge reason={item.reason} />
                             {lateAttendance && (
                               <LateArrivalBadge enteredAt={lateAttendance.enteredAt} />
@@ -1589,9 +1670,9 @@ export function AdminDashboardPage() {
                             <AbsenceExcuseButton absence={item} adminEmail={admin.email} />
                             <button
                               type="button"
-                              aria-label={`Delete absence for ${item.memberName}`}
+                              aria-label={`Delete ${noticeWord} for ${item.memberName}`}
                               onClick={() => {
-                                if (!window.confirm(`Delete absence notice for ${item.memberName}?`)) {
+                                if (!window.confirm(`Delete ${noticeWord} notice for ${item.memberName}?`)) {
                                   return;
                                 }
                                 cancelAbsence(item.id);

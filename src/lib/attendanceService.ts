@@ -38,6 +38,7 @@ import {
   getMeetingWindow,
   getNextMeetingDateKey,
   isMeetingDay,
+  minutesToHHMM,
   normalizeMeetingDays,
   parseAbsenceClassification,
   parseDateKey,
@@ -53,6 +54,7 @@ import type {
 import type {
   AbsenceEmailMode,
   AbsenceRecord,
+  AbsenceReportType,
   AdminUser,
   AttendanceRecord,
   AttendanceStatus,
@@ -2082,15 +2084,47 @@ export async function submitAbsence(input: {
   subteam: string;
   reason: string;
   note: string;
+  reportType?: AbsenceReportType;
+  expectedArrivalTime?: string;
   schedule?: MeetingSchedule;
   allowAnyDate?: boolean;
 }): Promise<AbsenceRecord> {
   const schedule = input.schedule ?? DEFAULT_MEETING_SCHEDULE;
   const cleanName = input.memberName.trim();
+  const reportType: AbsenceReportType = input.reportType === 'tardy' ? 'tardy' : 'absence';
+  const rawArrival = reportType === 'tardy' ? (input.expectedArrivalTime?.trim() ?? '') : '';
+
   if (!cleanName) throw new Error('Please select or enter a member name.');
   if (!input.date) throw new Error('Please choose a meeting date.');
   if (!input.allowAnyDate && !isMeetingDay(input.date, schedule)) {
     throw new Error(formatNoMeetingMessage(input.date, schedule));
+  }
+
+  let normalizedArrivalTime: string | undefined;
+  if (rawArrival) {
+    if (!/^\d{1,2}:\d{2}$/.test(rawArrival)) {
+      throw new Error('Please choose a valid expected arrival time.');
+    }
+    const arrMins = timeToMinutes(rawArrival);
+    normalizedArrivalTime = minutesToHHMM(arrMins);
+
+    if (!input.allowAnyDate && !schedule.openAllDayOverride) {
+      const dayConfig = getMeetingDayConfig(input.date, schedule);
+      if (dayConfig.isMeeting) {
+        const startMins = timeToMinutes(dayConfig.startTime);
+        const endMins = timeToMinutes(dayConfig.endTime);
+        if (arrMins <= startMins) {
+          throw new Error(
+            `Expected arrival time for a tardy must be after the meeting starts (${formatTimeHHMM(dayConfig.startTime)}).`
+          );
+        }
+        if (arrMins >= endMins) {
+          throw new Error(
+            `Expected arrival time must be before the meeting ends (${formatTimeHHMM(dayConfig.endTime)}). Submit an absence instead if you will miss the entire meeting.`
+          );
+        }
+      }
+    }
   }
 
   const memberKey = input.memberKey?.trim() || slugifyMemberKey(cleanName);
@@ -2103,6 +2137,8 @@ export async function submitAbsence(input: {
     memberKey,
     memberName: cleanName,
     subteam: input.subteam || 'Member',
+    reportType,
+    ...(normalizedArrivalTime ? { expectedArrivalTime: normalizedArrivalTime } : {}),
     reason: input.reason || 'Other',
     note: input.note.trim(),
     createdAt: now,
@@ -2120,6 +2156,10 @@ export async function submitAbsence(input: {
     memberKey: absence.memberKey,
     memberName: absence.memberName,
     subteam: absence.subteam,
+    reportType: absence.reportType,
+    ...(absence.expectedArrivalTime
+      ? { expectedArrivalTime: absence.expectedArrivalTime }
+      : {}),
     reason: absence.reason,
     note: absence.note,
     createdAt: absence.createdAt,
