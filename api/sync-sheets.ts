@@ -47,6 +47,61 @@ const SUMMARY_TAB = 'Summary';
 const LOG_TAB = 'Attendance Log';
 const GOOGLE_SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
 
+// Pre-website paper sign-in hours (Sept 10 – Nov 12, 2026; check-outs capped/defaulted to 17:30).
+// Keep in sync with src/data/preWebsiteAttendance.ts.
+const PRE_WEBSITE_END_DATE = '2026-11-12';
+const PRE_WEBSITE_MINUTES_BY_MEMBER: Readonly<Record<string, number>> = {
+  aaron: 1114,
+  abby: 1511,
+  alex: 504,
+  alyson: 747,
+  arye: 633,
+  asher: 369,
+  ashura: 956,
+  avyukt: 1045,
+  'brianna-b': 464,
+  'brianna-d': 1633,
+  carson: 97,
+  cole: 115,
+  'daniel-g': 778,
+  'daniel-p': 638,
+  dhruv: 985,
+  donald: 1182,
+  dunuang: 210,
+  ehanthina: 191,
+  ekisha: 321,
+  elianna: 820,
+  elijah: 1505,
+  eloise: 812,
+  henry: 243,
+  howard: 1100,
+  jace: 1740,
+  jackson: 1523,
+  jake: 766,
+  jensen: 1632,
+  jonathan: 1869,
+  jordan: 1122,
+  justin: 1448,
+  kamil: 422,
+  katherina: 504,
+  keagan: 916,
+  kiet: 133,
+  krish: 60,
+  kyle: 242,
+  lia: 992,
+  linnea: 391,
+  megan: 544,
+  micah: 805,
+  muhammad: 394,
+  nethul: 673,
+  noah: 1339,
+  rena: 1344,
+  rhea: 67,
+  risith: 85,
+  seth: 777,
+  varun: 885,
+};
+
 function readSpreadsheetId(): string {
   const raw = process.env.GOOGLE_SHEETS_SPREADSHEET_ID?.trim() ?? '';
   if (!raw) return '';
@@ -502,12 +557,13 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
     const statsByMember = new Map<string, StudentStats>();
     for (const [memberKey, member] of rosterMap.entries()) {
+      const priorMinutes = PRE_WEBSITE_MINUTES_BY_MEMBER[memberKey] ?? 0;
       statsByMember.set(memberKey, {
         displayName: member.fullName || member.name,
         pastMeetingsCount: member.pastMeetingsCount,
         dates: new Set<string>(),
-        totalMinutes: 0,
-        hasTrackedDuration: false,
+        totalMinutes: priorMinutes,
+        hasTrackedDuration: priorMinutes > 0,
         lastDate: '',
       });
     }
@@ -515,14 +571,15 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     const runningTallyByRecordId = new Map<string, number>();
 
     for (const rec of chronological) {
+      const priorMinutes = PRE_WEBSITE_MINUTES_BY_MEMBER[rec.memberKey] ?? 0;
       let stats = statsByMember.get(rec.memberKey);
       if (!stats) {
         stats = {
           displayName: rec.memberName,
           pastMeetingsCount: 0,
           dates: new Set<string>(),
-          totalMinutes: 0,
-          hasTrackedDuration: false,
+          totalMinutes: priorMinutes,
+          hasTrackedDuration: priorMinutes > 0,
           lastDate: '',
         };
         statsByMember.set(rec.memberKey, stats);
@@ -532,7 +589,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       runningTallyByRecordId.set(rec.id, stats.pastMeetingsCount + stats.dates.size);
 
       const mins = computeDurationMinutes(rec);
-      if (mins !== null) {
+      const coveredPreWebsite = priorMinutes > 0 && rec.date <= PRE_WEBSITE_END_DATE;
+      if (mins !== null && !coveredPreWebsite) {
         stats.totalMinutes += mins;
         stats.hasTrackedDuration = true;
       }

@@ -1,4 +1,8 @@
 import {
+  getPreWebsiteTotals,
+  type PreWebsiteSession,
+} from '../data/preWebsiteAttendance';
+import {
   formatTime,
   getMeetingSessionState,
   getMeetingWindow,
@@ -126,6 +130,11 @@ export interface MemberAttendanceOverview {
   websiteMeetingsCount: number;
   pastMeetingsCount: number;
   totalMeetings: number;
+  onSiteMinutes: number;
+  onSiteTimedMeetingsCount: number;
+  preWebsiteMinutes: number;
+  preWebsiteTimedMeetingsCount: number;
+  preWebsiteSessions: PreWebsiteSession[];
   totalMinutes: number;
   timedMeetingsCount: number;
   averageMinutes: number | null;
@@ -236,6 +245,97 @@ export function computeCompetitionEligibility(input: {
   };
 }
 
+export interface TimedAttendanceTotals {
+  onSiteMinutes: number;
+  onSiteTimedMeetingsCount: number;
+  preWebsiteMinutes: number;
+  preWebsiteTimedMeetingsCount: number;
+  preWebsiteSessions: PreWebsiteSession[];
+  totalMinutes: number;
+  timedMeetingsCount: number;
+  averageMinutes: number | null;
+  forceSignedOutCount: number;
+  longestSession: { minutes: number; date: string } | null;
+  averageCheckInLabel: string;
+}
+
+/**
+ * Aggregates on-site website attendance durations with transcribed pre-website
+ * paper sign-in hours for a member, avoiding double-counting if any pre-website
+ * date already exists in Firestore attendance records.
+ */
+export function computeTimedAttendanceTotals(input: {
+  memberKey: string;
+  attendedRecords: AttendanceRecord[];
+  schedule: MeetingSchedule;
+  nowMs: number;
+}): TimedAttendanceTotals {
+  const { memberKey, attendedRecords, schedule, nowMs } = input;
+  const attendedDates = new Set<string>();
+  let onSiteMinutes = 0;
+  let onSiteTimedMeetingsCount = 0;
+  let forceSignedOutCount = 0;
+  let longestSession: { minutes: number; date: string } | null = null;
+  let checkInMinutesSum = 0;
+  let checkInMinutesCount = 0;
+
+  for (const rec of attendedRecords) {
+    attendedDates.add(rec.date);
+    if (rec.status === 'left' && rec.forceSignedOut) {
+      forceSignedOutCount++;
+    }
+    const mins = getRecordDurationMinutes(rec, schedule, nowMs);
+    if (mins !== null) {
+      onSiteMinutes += mins;
+      onSiteTimedMeetingsCount++;
+      if (!longestSession || mins > longestSession.minutes) {
+        longestSession = { minutes: mins, date: rec.date };
+      }
+    }
+    if (rec.enteredAt !== null) {
+      const enteredDate = new Date(rec.enteredAt);
+      checkInMinutesSum += enteredDate.getHours() * 60 + enteredDate.getMinutes();
+      checkInMinutesCount++;
+    }
+  }
+
+  const preWebsite = getPreWebsiteTotals(memberKey);
+  const preWebsiteSessions = preWebsite.sessions.filter(
+    (session) => !attendedDates.has(session.date)
+  );
+  let preWebsiteMinutes = 0;
+  for (const session of preWebsiteSessions) {
+    preWebsiteMinutes += session.minutes;
+    if (!longestSession || session.minutes > longestSession.minutes) {
+      longestSession = { minutes: session.minutes, date: session.date };
+    }
+  }
+
+  const preWebsiteTimedMeetingsCount = preWebsiteSessions.length;
+  const totalMinutes = onSiteMinutes + preWebsiteMinutes;
+  const timedMeetingsCount = onSiteTimedMeetingsCount + preWebsiteTimedMeetingsCount;
+  const averageMinutes =
+    timedMeetingsCount > 0 ? Math.round(totalMinutes / timedMeetingsCount) : null;
+  const averageCheckInLabel =
+    checkInMinutesCount > 0
+      ? formatMinutesOfDay(checkInMinutesSum / checkInMinutesCount)
+      : '—';
+
+  return {
+    onSiteMinutes,
+    onSiteTimedMeetingsCount,
+    preWebsiteMinutes,
+    preWebsiteTimedMeetingsCount,
+    preWebsiteSessions,
+    totalMinutes,
+    timedMeetingsCount,
+    averageMinutes,
+    forceSignedOutCount,
+    longestSession,
+    averageCheckInLabel,
+  };
+}
+
 export function computeMemberAttendanceOverview(input: {
   memberKey: string;
   rosterMember: TeamMember | null;
@@ -286,31 +386,24 @@ export function computeMemberAttendanceOverview(input: {
     b.date.localeCompare(a.date)
   );
 
-  let totalMinutes = 0;
-  let timedMeetingsCount = 0;
-  let forceSignedOutCount = 0;
-  let longestSession: { minutes: number; date: string } | null = null;
-  let checkInMinutesSum = 0;
-  let checkInMinutesCount = 0;
-
-  for (const rec of attendedRecords) {
-    if (rec.status === 'left' && rec.forceSignedOut) {
-      forceSignedOutCount++;
-    }
-    const mins = getRecordDurationMinutes(rec, schedule, nowMs);
-    if (mins !== null) {
-      totalMinutes += mins;
-      timedMeetingsCount++;
-      if (!longestSession || mins > longestSession.minutes) {
-        longestSession = { minutes: mins, date: rec.date };
-      }
-    }
-    if (rec.enteredAt !== null) {
-      const enteredDate = new Date(rec.enteredAt);
-      checkInMinutesSum += enteredDate.getHours() * 60 + enteredDate.getMinutes();
-      checkInMinutesCount++;
-    }
-  }
+  const {
+    onSiteMinutes,
+    onSiteTimedMeetingsCount,
+    preWebsiteMinutes,
+    preWebsiteTimedMeetingsCount,
+    preWebsiteSessions,
+    totalMinutes,
+    timedMeetingsCount,
+    averageMinutes,
+    forceSignedOutCount,
+    longestSession,
+    averageCheckInLabel,
+  } = computeTimedAttendanceTotals({
+    memberKey,
+    attendedRecords,
+    schedule,
+    nowMs,
+  });
 
   const attendedDatedCount = teamMeetingDates.filter((d) => attendedByDate.has(d)).length;
   const heldDatedMeetingsCount = teamMeetingDates.length;
@@ -323,17 +416,10 @@ export function computeMemberAttendanceOverview(input: {
   const pastMeetingsCount = Math.max(0, Math.round(rosterMember?.pastMeetingsCount ?? 0));
   const websiteMeetingsCount = attendedByDate.size;
   const totalMeetings = websiteMeetingsCount + pastMeetingsCount;
-  const averageMinutes =
-    timedMeetingsCount > 0 ? Math.round(totalMinutes / timedMeetingsCount) : null;
 
   const scheduledDurationMinutes = schedule.openAllDayOverride
     ? null
     : Math.max(0, timeToMinutes(schedule.endTime) - timeToMinutes(schedule.startTime));
-
-  const averageCheckInLabel =
-    checkInMinutesCount > 0
-      ? formatMinutesOfDay(checkInMinutesSum / checkInMinutesCount)
-      : '—';
 
   const todayRecord = attendedByDate.get(todayKey) ?? null;
   const todayDurationMinutes = todayRecord
@@ -455,6 +541,11 @@ export function computeMemberAttendanceOverview(input: {
     websiteMeetingsCount,
     pastMeetingsCount,
     totalMeetings,
+    onSiteMinutes,
+    onSiteTimedMeetingsCount,
+    preWebsiteMinutes,
+    preWebsiteTimedMeetingsCount,
+    preWebsiteSessions,
     totalMinutes,
     timedMeetingsCount,
     averageMinutes,

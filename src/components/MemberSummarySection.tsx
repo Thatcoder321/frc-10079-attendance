@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AbsenceExcuseButton } from './AbsenceExcuseButton';
 import { CompetitionEligibilityCard } from './CompetitionEligibilityCard';
+import { PreWebsiteHoursDetails } from './PreWebsiteHoursDetails';
 import { RosterPickerDialog } from './RosterPickerDialog';
 import {
   AbsenceStatusBadge,
@@ -8,6 +9,7 @@ import {
   LateArrivalBadge,
   StatusBadge,
 } from './StatusBadge';
+import { PRE_WEBSITE_RANGE_LABEL } from '../data/preWebsiteAttendance';
 import {
   cancelAbsence,
   deleteAttendanceRecord,
@@ -31,8 +33,8 @@ import {
 } from '../lib/dateUtils';
 import {
   computeCompetitionEligibility,
+  computeTimedAttendanceTotals,
   formatMinutesLabel,
-  getRecordDurationMinutes,
 } from '../lib/memberStats';
 import type {
   AbsenceRecord,
@@ -186,27 +188,20 @@ export function MemberSummarySection({
 
   const summaryStats = useMemo(() => {
     const uniqueDates = new Set<string>();
-    let totalMinutes = 0;
-    let timedMeetingsCount = 0;
-    let forceSignedOutCount = 0;
-
     for (const rec of attendedRecords) {
       uniqueDates.add(rec.date);
-      if (rec.status === 'left' && rec.forceSignedOut) {
-        forceSignedOutCount++;
-      }
-      const mins = getRecordDurationMinutes(rec, schedule, nowMs);
-      if (mins !== null) {
-        totalMinutes += mins;
-        timedMeetingsCount++;
-      }
     }
+
+    const timedTotals = computeTimedAttendanceTotals({
+      memberKey: selectedMemberKey,
+      attendedRecords,
+      schedule,
+      nowMs,
+    });
 
     const pastMeetingsCount = Math.max(0, Math.round(rosterMember?.pastMeetingsCount ?? 0));
     const websiteMeetingsCount = uniqueDates.size;
     const totalMeetings = websiteMeetingsCount + pastMeetingsCount;
-    const averageMinutes =
-      timedMeetingsCount > 0 ? Math.round(totalMinutes / timedMeetingsCount) : null;
     const pastAbsencesCount = memberAbsences.filter((a) => a.date < todayKey).length;
     const upcomingAbsencesCount = memberAbsences.length - pastAbsencesCount;
     const tardiesCount = memberAbsences.filter((a) => isTardyRecord(a)).length;
@@ -216,17 +211,22 @@ export function MemberSummarySection({
       websiteMeetingsCount,
       pastMeetingsCount,
       totalMeetings,
-      totalMinutes,
-      timedMeetingsCount,
-      averageMinutes,
-      forceSignedOutCount,
+      ...timedTotals,
       lastAttendedDate: attendedRecords[0]?.date ?? '',
       pastAbsencesCount,
       upcomingAbsencesCount,
       absencesOnlyCount,
       tardiesCount,
     };
-  }, [attendedRecords, memberAbsences, nowMs, rosterMember?.pastMeetingsCount, schedule, todayKey]);
+  }, [
+    attendedRecords,
+    memberAbsences,
+    nowMs,
+    rosterMember?.pastMeetingsCount,
+    schedule,
+    selectedMemberKey,
+    todayKey,
+  ]);
 
   const filteredMeetings = useMemo(() => {
     const q = meetingSearch.trim().toLowerCase();
@@ -433,6 +433,12 @@ export function MemberSummarySection({
                   ? `${(summaryStats.totalMinutes / 60).toFixed(2)} hrs total`
                   : '0.00 hrs total'}
               </span>
+              {summaryStats.preWebsiteMinutes > 0 && (
+                <span className="font-body text-body-sm text-on-surface-variant">
+                  {formatMinutesLabel(summaryStats.onSiteMinutes)} on site +{' '}
+                  {formatMinutesLabel(summaryStats.preWebsiteMinutes)} prior ({PRE_WEBSITE_RANGE_LABEL})
+                </span>
+              )}
             </article>
 
             <article className="bg-surface-canvas border border-outline rounded-md p-gutter-md flex flex-col gap-1">
@@ -840,6 +846,12 @@ export function MemberSummarySection({
               </ul>
             ))}
           </div>
+
+          <PreWebsiteHoursDetails
+            sessions={summaryStats.preWebsiteSessions}
+            totalMinutes={summaryStats.preWebsiteMinutes}
+            variant="embedded"
+          />
         </div>
       ))}
 

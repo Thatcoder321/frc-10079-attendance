@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CompetitionEligibilityCard } from '../components/CompetitionEligibilityCard';
+import { PreWebsiteHoursDetails } from '../components/PreWebsiteHoursDetails';
 import {
   AbsenceStatusBadge,
   AbsenceTypeBadge,
@@ -9,6 +10,7 @@ import {
 } from '../components/StatusBadge';
 import { TopNav } from '../components/TopNav';
 import { useSchedule } from '../context/ScheduleContext';
+import { PRE_WEBSITE_RANGE_LABEL } from '../data/preWebsiteAttendance';
 import {
   cancelAbsence,
   formatMethodLabel,
@@ -550,6 +552,12 @@ export function MemberStatsPage() {
                   {(overview.totalMinutes / 60).toFixed(2)} hrs across {overview.timedMeetingsCount} timed{' '}
                   {overview.timedMeetingsCount === 1 ? 'meeting' : 'meetings'}
                 </span>
+                {overview.preWebsiteMinutes > 0 && (
+                  <span className="font-body text-body-sm text-on-surface-variant">
+                    {formatMinutesLabel(overview.onSiteMinutes)} on site +{' '}
+                    {formatMinutesLabel(overview.preWebsiteMinutes)} prior ({PRE_WEBSITE_RANGE_LABEL})
+                  </span>
+                )}
                 {overview.todayRecord?.status === 'in' && (
                   <span className="font-label text-label-sm text-on-primary-container">
                     Includes today ({formatMinutesLabel(overview.todayDurationMinutes)})
@@ -1130,6 +1138,13 @@ export function MemberStatsPage() {
                   </ul>
                 ))}
             </section>
+          )}
+
+          {overview && overview.preWebsiteSessions.length > 0 && (
+            <PreWebsiteHoursDetails
+              sessions={overview.preWebsiteSessions}
+              totalMinutes={overview.preWebsiteMinutes}
+            />
           )}
         </main>
       )}

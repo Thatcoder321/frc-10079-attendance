@@ -90,8 +90,8 @@ export function CompetitionEligibilityCard({
     calloutIcon = 'info';
     if (heldMeetingsCount === 0) {
       reassuranceText = isMemberView
-        ? `Your number is at 0% only because no Dec 1 – Feb 14 meetings have been logged yet. All ${remainingMeetingsCount} meetings are still ahead — attending ${requiredMeetings} meets the ${requiredPercent}% competition minimum.`
-        : `Percentage is at 0% because no Dec 1 – Feb 14 meetings have been logged yet. All ${remainingMeetingsCount} meetings are still ahead — ${requiredMeetings} are needed for the ${requiredPercent}% competition minimum.`;
+        ? `Your number is at 0% only because no Dec 1 – Feb 14 meetings have been logged yet. All ${remainingMeetingsCount} meetings are still ahead, and attending ${requiredMeetings} meets the ${requiredPercent}% competition minimum.`
+        : `Percentage is at 0% because no Dec 1 – Feb 14 meetings have been logged yet. All ${remainingMeetingsCount} meetings are still ahead, and ${requiredMeetings} are needed for the ${requiredPercent}% competition minimum.`;
     } else {
       const lowPrefix =
         seasonPercent < 35
@@ -101,7 +101,7 @@ export function CompetitionEligibilityCard({
           : `Being under ${requiredPercent}% right now (${seasonPercent}%) doesn’t mean ${
               isMemberView ? 'you' : subjectName
             } won’t make the cut`;
-      reassuranceText = `${lowPrefix} — only ${heldMeetingsCount} of ${totalMeetings} meetings have happened so far. With ${remainingMeetingsCount} ${pluralMeetings(
+      reassuranceText = `${lowPrefix}, since only ${heldMeetingsCount} of ${totalMeetings} meetings have happened so far. With ${remainingMeetingsCount} ${pluralMeetings(
         remainingMeetingsCount
       )} still to come before Feb 14, attending ${meetingsNeededForCut} of the next ${remainingMeetingsCount} reaches the ${requiredPercent}% requirement (up to ${maxPossibleAttended}/${totalMeetings} · ${maxPossiblePercent}% possible).`;
     }
