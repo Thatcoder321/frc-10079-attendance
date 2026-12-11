@@ -51,6 +51,9 @@ const GOOGLE_SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
 // Pre-website paper sign-in hours (Sept 10 – Nov 12, 2026; check-outs capped/defaulted to 17:30).
 // Keep in sync with src/data/preWebsiteAttendance.ts.
 const PRE_WEBSITE_END_DATE = '2026-11-12';
+// Dates on or before Dec 7, 2026 predated the unacknowledged force sign-out rule.
+// Keep in sync with UNACKNOWLEDGED_FORCE_SIGNOUT_CUTOFF_DATE in src/lib/dateUtils.ts.
+const FORCE_SIGNOUT_FLAG_CUTOFF_DATE = '2026-12-07';
 const PRE_WEBSITE_MINUTES_BY_MEMBER: Readonly<Record<string, number>> = {
   aaron: 1114,
   abby: 1511,
@@ -342,6 +345,15 @@ function computeDurationMinutes(rec: ParsedAttendanceDoc): number | null {
   return null;
 }
 
+function isUnacknowledgedForceSignOut(rec: ParsedAttendanceDoc): boolean {
+  return Boolean(
+    rec.status === 'left' &&
+      rec.forceSignedOut &&
+      /^\d{4}-\d{2}-\d{2}$/.test(rec.date) &&
+      rec.date > FORCE_SIGNOUT_FLAG_CUTOFF_DATE
+  );
+}
+
 function isLateSelfCheckOut(rec: ParsedAttendanceDoc): boolean {
   return Boolean(
     rec.status === 'left' &&
@@ -356,7 +368,7 @@ function formatStatusLabel(rec: ParsedAttendanceDoc): string {
   const base =
     rec.status === 'in'
       ? 'In Building'
-      : rec.forceSignedOut
+      : isUnacknowledgedForceSignOut(rec)
         ? 'Did Not Sign Out (Forced 11:59 PM)'
         : isLateSelfCheckOut(rec)
           ? 'Checked Out Late (Capped)'

@@ -31,6 +31,7 @@ import {
   getLateSelfCheckOutAt,
   isAttendanceLate,
   isTardyRecord,
+  isUnacknowledgedForceSignOut,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import {
@@ -134,7 +135,7 @@ function getTimelineDetailsText(
     const baseMethod = rec.imported ? 'Imported (Past)' : formatMethodLabel(rec.method);
     const notes: string[] = [];
     if (baseMethod !== '—') notes.push(baseMethod);
-    if (rec.status === 'left' && rec.forceSignedOut) {
+    if (isUnacknowledgedForceSignOut(rec)) {
       notes.push(`Did not sign out — forced at ${forceLabel} (capped at ${endLabel})`);
     }
     if (lateCheckOutAt) {

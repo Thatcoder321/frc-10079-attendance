@@ -32,6 +32,7 @@ import {
   getTimeUntilMidnight,
   isAttendanceLate,
   isTardyRecord,
+  isUnacknowledgedForceSignOut,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import { isFirebaseConfigured } from '../lib/firebase';
@@ -233,7 +234,7 @@ export function CheckInPage() {
     return 'none';
   }, [memberRecord, memberAbsenceToday]);
 
-  const isForceSignedOut = Boolean(memberRecord?.status === 'left' && memberRecord?.forceSignedOut);
+  const isForceSignedOut = isUnacknowledgedForceSignOut(memberRecord);
   const lateCheckOutAt = getLateSelfCheckOutAt(memberRecord, schedule);
   const isTardyToday = isTardyRecord(memberAbsenceToday);
   const isLateToday = isAttendanceLate(memberRecord, memberAbsenceToday);
@@ -370,7 +371,7 @@ export function CheckInPage() {
     if (rec) {
       return {
         status: rec.status,
-        forceSignedOut: rec.forceSignedOut,
+        forceSignedOut: isUnacknowledgedForceSignOut(rec),
         arrivedLate: isAttendanceLate(rec),
       };
     }

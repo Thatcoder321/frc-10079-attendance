@@ -31,6 +31,7 @@ import {
   getMeetingWindow,
   isAttendanceLate,
   isTardyRecord,
+  isUnacknowledgedForceSignOut,
 } from '../lib/dateUtils';
 import {
   computeCompetitionEligibility,
@@ -238,7 +239,7 @@ export function MemberSummarySection({
       const statusLabel =
         rec.status === 'in'
           ? 'In Building'
-          : rec.forceSignedOut
+          : isUnacknowledgedForceSignOut(rec)
             ? 'Force Signed Out'
             : 'Left';
       const isLate = isAttendanceLate(rec, absencesByDate.get(rec.date));
@@ -592,7 +593,7 @@ export function MemberSummarySection({
                   </thead>
                   <tbody className="divide-y divide-outline">
                     {filteredMeetings.map((rec) => {
-                      const isForced = Boolean(rec.status === 'left' && rec.forceSignedOut);
+                      const isForced = isUnacknowledgedForceSignOut(rec);
                       const lateCheckOutAt = getLateSelfCheckOutAt(rec, schedule);
                       const matchingNotice = absencesByDate.get(rec.date);
                       const isLate = isAttendanceLate(rec, matchingNotice);

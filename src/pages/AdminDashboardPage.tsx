@@ -57,6 +57,7 @@ import {
   getTimeUntilMidnight,
   isAttendanceLate,
   isTardyRecord,
+  isUnacknowledgedForceSignOut,
   useCurrentDateKey,
 } from '../lib/dateUtils';
 import {
@@ -310,7 +311,7 @@ export function AdminDashboardPage() {
 
     for (const r of records) {
       const baseMethod = r.imported ? 'Imported (Past)' : formatMethodLabel(r.method);
-      const isForced = Boolean(r.status === 'left' && r.forceSignedOut);
+      const isForced = isUnacknowledgedForceSignOut(r);
       const lateCheckOutAt = getLateSelfCheckOutAt(r, schedule);
       const matchingNotice = absenceByMemberForSelectedDate.get(r.memberKey);
       const isLate = isAttendanceLate(r, matchingNotice);

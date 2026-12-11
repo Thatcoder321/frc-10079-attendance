@@ -8,6 +8,7 @@ import {
   formatShortDate,
   formatTime,
   getMeetingWindow,
+  isUnacknowledgedForceSignOut,
 } from '../lib/dateUtils';
 import type { AttendanceRecord, MeetingSchedule } from '../types/attendance';
 
@@ -244,7 +245,7 @@ export function EditAttendanceTimeDialog({
             </p>
           )}
 
-          {record?.forceSignedOut && (
+          {isUnacknowledgedForceSignOut(record) && (
             <p className="font-body text-body-sm text-on-surface-variant">
               Saving custom times will clear the automatic force sign-out status.
             </p>

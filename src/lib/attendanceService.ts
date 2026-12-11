@@ -38,6 +38,7 @@ import {
   getMeetingSessionState,
   getMeetingWindow,
   getNextMeetingDateKey,
+  isForceSignOutFlagDate,
   isMeetingDay,
   isTardyRecord,
   minutesToHHMM,
@@ -1231,6 +1232,12 @@ export function normalizeAttendanceRecord(
   schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
 ): AttendanceRecord {
   if (record.status !== 'in') {
+    if (record.forceSignedOut && !isForceSignOutFlagDate(record.date)) {
+      return {
+        ...record,
+        forceSignedOut: false,
+      };
+    }
     return record;
   }
   const { endMs, forceSignOutMs } = getMeetingWindow(record.date, schedule);
@@ -1239,7 +1246,7 @@ export function normalizeAttendanceRecord(
       ...record,
       status: 'left',
       leftAt: endMs,
-      forceSignedOut: true,
+      forceSignedOut: isForceSignOutFlagDate(record.date),
     };
   }
   return record;
@@ -1258,6 +1265,7 @@ export async function autoForceSignOutExpired(
   if (expired.length === 0) return 0;
 
   const updatedAt = Date.now();
+  const shouldFlagForced = isForceSignOutFlagDate(dateKey);
 
   if (!isFirebaseConfigured || !db) {
     const store = readDemoStore();
@@ -1269,7 +1277,7 @@ export async function autoForceSignOutExpired(
           ...current,
           status: 'left',
           leftAt: endMs,
-          forceSignedOut: true,
+          forceSignedOut: shouldFlagForced,
           updatedAt,
         };
         changed = true;
@@ -1286,7 +1294,7 @@ export async function autoForceSignOutExpired(
       {
         status: 'left',
         leftAt: endMs,
-        forceSignedOut: true,
+        forceSignedOut: shouldFlagForced,
         updatedAt,
       },
       { merge: true }

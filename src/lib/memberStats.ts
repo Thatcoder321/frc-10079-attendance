@@ -8,7 +8,9 @@ import {
   getMeetingSessionState,
   getMeetingWindow,
   isAttendanceLate,
+  isForceSignOutFlagDate,
   isTardyRecord,
+  isUnacknowledgedForceSignOut,
   parseAbsenceClassification,
   timeToMinutes,
 } from './dateUtils';
@@ -61,6 +63,12 @@ function normalizeRecordForStats(
   schedule: MeetingSchedule
 ): AttendanceRecord {
   if (record.status !== 'in') {
+    if (record.forceSignedOut && !isForceSignOutFlagDate(record.date)) {
+      return {
+        ...record,
+        forceSignedOut: false,
+      };
+    }
     return record;
   }
   const { endMs, forceSignOutMs } = getMeetingWindow(record.date, schedule);
@@ -69,7 +77,7 @@ function normalizeRecordForStats(
       ...record,
       status: 'left',
       leftAt: endMs,
-      forceSignedOut: true,
+      forceSignedOut: isForceSignOutFlagDate(record.date),
     };
   }
   return record;
@@ -287,7 +295,7 @@ export function computeTimedAttendanceTotals(input: {
 
   for (const rec of attendedRecords) {
     attendedDates.add(rec.date);
-    if (rec.status === 'left' && rec.forceSignedOut) {
+    if (isUnacknowledgedForceSignOut(rec)) {
       forceSignedOutCount++;
     } else if (getLateSelfCheckOutAt(rec, schedule)) {
       lateCheckOutCount++;
@@ -506,7 +514,7 @@ export function computeMemberAttendanceOverview(input: {
     if (record) {
       if (record.status === 'in') {
         state = 'in-building';
-      } else if (record.forceSignedOut) {
+      } else if (isUnacknowledgedForceSignOut(record)) {
         state = 'force-signed-out';
       } else {
         state = 'attended';

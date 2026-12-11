@@ -610,6 +610,32 @@ export function isAttendanceLate(
 }
 
 /**
+ * Dates on or before Dec 7, 2026 predated the unacknowledged force sign-out
+ * rule, so records on or before this date are never flagged as unacknowledged
+ * force sign-outs.
+ */
+export const UNACKNOWLEDGED_FORCE_SIGNOUT_CUTOFF_DATE = '2026-12-07';
+
+export function isForceSignOutFlagDate(dateKey: string | undefined | null): boolean {
+  const trimmed = dateKey?.trim() ?? '';
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(trimmed) &&
+    trimmed > UNACKNOWLEDGED_FORCE_SIGNOUT_CUTOFF_DATE
+  );
+}
+
+export function isUnacknowledgedForceSignOut(
+  record: Pick<AttendanceRecord, 'date' | 'status' | 'forceSignedOut'> | null | undefined
+): boolean {
+  return Boolean(
+    record &&
+      record.status === 'left' &&
+      record.forceSignedOut &&
+      isForceSignOutFlagDate(record.date)
+  );
+}
+
+/**
  * Returns the timestamp when a member actually tapped Check Out more than a minute
  * past the meeting's capped end time (`endTime`), or null otherwise.
  */
