@@ -57,12 +57,12 @@ export function PinInput({
           let slotStyle = digit ? 'bg-surface border-outline-strong text-on-surface' : 'bg-surface border-outline text-on-surface-variant';
           if (status === 'valid' && clean.length === 6) {
             slotStyle = isCurrent
-              ? 'bg-emerald-50 border-emerald-600 ring-2 ring-emerald-500/25 text-emerald-800'
-              : 'bg-emerald-50 border-emerald-600 text-emerald-800';
+              ? 'bg-emerald-50 border-emerald-600 ring-2 ring-emerald-500/25 text-emerald-800 dark:bg-emerald-950/60 dark:border-emerald-500 dark:ring-emerald-400/30 dark:text-emerald-200'
+              : 'bg-emerald-50 border-emerald-600 text-emerald-800 dark:bg-emerald-950/60 dark:border-emerald-500 dark:text-emerald-200';
           } else if (status === 'invalid' && clean.length === 6) {
             slotStyle = isCurrent
-              ? 'bg-rose-50 border-rose-500 ring-2 ring-rose-500/20 text-rose-800'
-              : 'bg-rose-50 border-rose-500 text-rose-800';
+              ? 'bg-rose-50 border-rose-500 ring-2 ring-rose-500/20 text-rose-800 dark:bg-rose-950/60 dark:border-rose-500 dark:ring-rose-400/25 dark:text-rose-200'
+              : 'bg-rose-50 border-rose-500 text-rose-800 dark:bg-rose-950/60 dark:border-rose-500 dark:text-rose-200';
           } else if (isCurrent) {
             slotStyle = 'bg-surface border-primary ring-2 ring-primary/20 text-on-surface';
           }

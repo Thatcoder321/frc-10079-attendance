@@ -376,8 +376,8 @@ export function MemberSummarySection({
                   </span>
                 )}
                 {summaryStats.forceSignedOutCount > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-50 border border-rose-300 text-rose-900 font-label text-label-sm">
-                    <span className="material-symbols-outlined text-[14px] text-rose-700" aria-hidden="true">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-50 border border-rose-300 text-rose-900 dark:bg-rose-950/60 dark:border-rose-700/70 dark:text-rose-200 font-label text-label-sm">
+                    <span className="material-symbols-outlined text-[14px] text-rose-700 dark:text-rose-400" aria-hidden="true">
                       warning
                     </span>
                     <span>
@@ -389,8 +389,8 @@ export function MemberSummarySection({
                   </span>
                 )}
                 {summaryStats.lateCheckOutCount > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 font-label text-label-sm">
-                    <span className="material-symbols-outlined text-[14px] text-amber-700" aria-hidden="true">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 dark:bg-amber-950/60 dark:border-amber-700/70 dark:text-amber-200 font-label text-label-sm">
+                    <span className="material-symbols-outlined text-[14px] text-amber-700 dark:text-amber-400" aria-hidden="true">
                       schedule
                     </span>
                     <span>
@@ -657,12 +657,12 @@ export function MemberSummarySection({
                           <td className="py-3 px-gutter-md font-mono text-mono-sm tabular-nums text-on-surface">
                             {formatTime(rec.leftAt)}
                             {isForced && (
-                              <span className="block font-body text-[11px] text-rose-700">
+                              <span className="block font-body text-[11px] text-rose-700 dark:text-rose-300">
                                 Forced {forceLabel} (no sign-out)
                               </span>
                             )}
                             {!isForced && lateCheckOutAt && (
-                              <span className="block font-body text-[11px] text-amber-800">
+                              <span className="block font-body text-[11px] text-amber-800 dark:text-amber-300">
                                 Clicked out {formatTime(lateCheckOutAt)}
                               </span>
                             )}

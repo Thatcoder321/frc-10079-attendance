@@ -488,10 +488,10 @@ export function CheckInPage() {
           {currentStatus === 'absent' && sessionState === 'active' && (
             <div
               role="status"
-              className="rounded-md bg-amber-50 border border-amber-300 px-gutter-md py-3 flex items-start gap-gutter-sm text-amber-900"
+              className="rounded-md bg-amber-50 border border-amber-300 px-gutter-md py-3 flex items-start gap-gutter-sm text-amber-900 dark:bg-amber-950/55 dark:border-amber-700/70 dark:text-amber-200"
             >
               <span
-                className="material-symbols-outlined text-[20px] text-amber-700 shrink-0 mt-0.5"
+                className="material-symbols-outlined text-[20px] text-amber-700 dark:text-amber-400 shrink-0 mt-0.5"
                 aria-hidden="true"
               >
                 info
@@ -623,7 +623,7 @@ export function CheckInPage() {
               <span
                 className={`font-label text-label-md ${
                   isLateToday
-                    ? 'text-amber-900'
+                    ? 'text-amber-900 dark:text-amber-300'
                     : currentStatus === 'in'
                       ? 'text-on-primary-container'
                       : currentStatus === 'none'
@@ -768,9 +768,9 @@ export function CheckInPage() {
                 {pinStatus === 'valid' ? (
                   <div
                     role="status"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 dark:bg-emerald-950/60 dark:border-emerald-700/70 dark:text-emerald-200"
                   >
-                    <span className="material-symbols-outlined text-[18px] text-emerald-600 shrink-0" aria-hidden="true">
+                    <span className="material-symbols-outlined text-[18px] text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true">
                       check_circle
                     </span>
                     <span className="font-label text-label-md">
@@ -780,9 +780,9 @@ export function CheckInPage() {
                 ) : pinStatus === 'invalid' ? (
                   <div
                     role="alert"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-50 border border-rose-200 text-rose-800"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-rose-50 border border-rose-200 text-rose-800 dark:bg-rose-950/60 dark:border-rose-700/70 dark:text-rose-200"
                   >
-                    <span className="material-symbols-outlined text-[18px] text-rose-600 shrink-0" aria-hidden="true">
+                    <span className="material-symbols-outlined text-[18px] text-rose-600 dark:text-rose-400 shrink-0" aria-hidden="true">
                       cancel
                     </span>
                     <span className="font-label text-label-md">
@@ -818,9 +818,9 @@ export function CheckInPage() {
               {isLateToday && (
                 <span
                   role="status"
-                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 font-label text-label-sm shrink-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 dark:bg-amber-950/60 dark:border-amber-700/70 dark:text-amber-200 font-label text-label-sm shrink-0"
                 >
-                  <span className="w-2 h-2 rounded-full bg-amber-600" aria-hidden="true" />
+                  <span className="w-2 h-2 rounded-full bg-amber-600 dark:bg-amber-400" aria-hidden="true" />
                   <span>Late arrival</span>
                 </span>
               )}
@@ -868,12 +868,12 @@ export function CheckInPage() {
           </div>
 
           {isForceSignedOut && (
-            <p className="font-body text-body-sm text-rose-900 bg-rose-50 border border-rose-200 rounded-md px-gutter-md py-2">
+            <p className="font-body text-body-sm text-rose-900 bg-rose-50 border border-rose-200 dark:text-rose-200 dark:bg-rose-950/55 dark:border-rose-700/70 rounded-md px-gutter-md py-2">
               Did not acknowledge sign-out — automatically force signed out at {forceLabel} (counted time capped at {endLabel}; flagged in Admin Console).
             </p>
           )}
           {!isForceSignedOut && lateCheckOutAt && (
-            <p className="font-body text-body-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-md px-gutter-md py-2">
+            <p className="font-body text-body-sm text-amber-900 bg-amber-50 border border-amber-200 dark:text-amber-200 dark:bg-amber-950/55 dark:border-amber-700/70 rounded-md px-gutter-md py-2">
               Signed out at {formatTime(lateCheckOutAt)} past {endLabel}; counted attendance time was capped at {endLabel}.
             </p>
           )}

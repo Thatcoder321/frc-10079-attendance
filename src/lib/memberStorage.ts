@@ -20,9 +20,10 @@ export function loadSavedMember(): SavedMemberSelection | null {
     const raw = localStorage.getItem(SAVED_MEMBER_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SavedMemberSelection>;
+    const rawMemberId = typeof parsed.selectedMemberId === 'string' ? parsed.selectedMemberId : '';
     return {
       isManualMode: Boolean(parsed.isManualMode),
-      selectedMemberId: typeof parsed.selectedMemberId === 'string' ? parsed.selectedMemberId : '',
+      selectedMemberId: rawMemberId === 'aaron' ? 'aaryan' : rawMemberId,
       manualName: typeof parsed.manualName === 'string' ? parsed.manualName : '',
     };
   } catch {
@@ -43,9 +44,14 @@ export function loadLockedDeviceMember(): LockedDeviceMember | null {
     const raw = localStorage.getItem(LOCKED_MEMBER_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<LockedDeviceMember>;
-    const memberId = typeof parsed.memberId === 'string' ? parsed.memberId.trim() : '';
-    const memberName = typeof parsed.memberName === 'string' ? parsed.memberName.trim() : '';
-    if (!memberId || !memberName) return null;
+    const rawMemberId = typeof parsed.memberId === 'string' ? parsed.memberId.trim() : '';
+    const rawMemberName = typeof parsed.memberName === 'string' ? parsed.memberName.trim() : '';
+    if (!rawMemberId || !rawMemberName) return null;
+    const memberId = rawMemberId === 'aaron' ? 'aaryan' : rawMemberId;
+    const memberName =
+      rawMemberId === 'aaron' && rawMemberName.toLowerCase() === 'aaron'
+        ? 'Aaryan'
+        : rawMemberName;
     return {
       memberId,
       memberName,

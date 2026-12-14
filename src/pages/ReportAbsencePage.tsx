@@ -663,7 +663,7 @@ export function ReportAbsencePage() {
                 <label
                   className={`relative min-h-[56px] p-3.5 rounded-md border cursor-pointer flex items-start gap-gutter-sm transition-colors duration-state-change has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary ${
                     reportType === 'tardy'
-                      ? 'bg-amber-50 border-amber-500 text-amber-950'
+                      ? 'bg-amber-50 border-amber-500 text-amber-950 dark:bg-amber-950/60 dark:border-amber-500 dark:text-amber-200'
                       : 'bg-surface border-outline hover:border-outline-strong text-on-surface'
                   }`}
                 >
@@ -834,7 +834,7 @@ export function ReportAbsencePage() {
                             }}
                             className={`px-3 py-1.5 rounded-full font-label text-label-sm border transition-colors duration-state-change ${
                               active
-                                ? 'bg-amber-50 border-amber-400 text-amber-950'
+                                ? 'bg-amber-50 border-amber-400 text-amber-950 dark:bg-amber-950/60 dark:border-amber-500 dark:text-amber-200'
                                 : 'bg-surface border-outline hover:border-outline-strong text-on-surface'
                             }`}
                           >

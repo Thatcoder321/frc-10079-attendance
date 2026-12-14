@@ -40,7 +40,8 @@ export function CompetitionEligibilityCard({
     ? {
         label: '50% Minimum Met',
         icon: 'check_circle',
-        className: 'bg-emerald-50 border border-emerald-300 text-emerald-800',
+        className:
+          'bg-emerald-50 border border-emerald-300 text-emerald-800 dark:bg-emerald-950/60 dark:border-emerald-700/70 dark:text-emerald-200',
       }
     : canStillMakeCut
       ? {
@@ -54,27 +55,29 @@ export function CompetitionEligibilityCard({
       : {
           label: 'Below 50% Minimum',
           icon: 'info',
-          className: 'bg-rose-50 border border-rose-300 text-rose-800',
+          className:
+            'bg-rose-50 border border-rose-300 text-rose-800 dark:bg-rose-950/60 dark:border-rose-700/70 dark:text-rose-200',
         };
 
   const attendedBarClass = requirementMet
-    ? 'bg-emerald-600'
+    ? 'bg-emerald-600 dark:bg-emerald-500'
     : canStillMakeCut
       ? 'bg-primary'
-      : 'bg-rose-600';
+      : 'bg-rose-600 dark:bg-rose-500';
 
   const potentialBarClass = requirementMet
-    ? 'bg-emerald-500/20'
+    ? 'bg-emerald-500/20 dark:bg-emerald-400/25'
     : canStillMakeCut
       ? 'bg-primary/20'
-      : 'bg-rose-500/15';
+      : 'bg-rose-500/15 dark:bg-rose-400/20';
 
   let reassuranceText: string;
   let calloutStyle: string;
   let calloutIcon: string;
 
   if (requirementMet) {
-    calloutStyle = 'bg-emerald-50 border-emerald-300 text-emerald-900';
+    calloutStyle =
+      'bg-emerald-50 border-emerald-300 text-emerald-900 dark:bg-emerald-950/55 dark:border-emerald-700/70 dark:text-emerald-200';
     calloutIcon = 'check_circle';
     const baseText = isMemberView
       ? `You’ve met the ${requiredPercent}% competition minimum (${attendedCount} of ${totalMeetings} meetings attended, ${seasonPercent}%).`
@@ -106,7 +109,8 @@ export function CompetitionEligibilityCard({
       )} still to come before Feb 14, attending ${meetingsNeededForCut} of the next ${remainingMeetingsCount} reaches the ${requiredPercent}% requirement (up to ${maxPossibleAttended}/${totalMeetings} · ${maxPossiblePercent}% possible).`;
     }
   } else {
-    calloutStyle = 'bg-rose-50 border-rose-300 text-rose-900';
+    calloutStyle =
+      'bg-rose-50 border-rose-300 text-rose-900 dark:bg-rose-950/55 dark:border-rose-700/70 dark:text-rose-200';
     calloutIcon = 'info';
     reassuranceText =
       remainingMeetingsCount > 0 && !windowEnded
@@ -227,10 +231,10 @@ export function CompetitionEligibilityCard({
               <span
                 className={`w-2.5 h-2.5 rounded-sm border ${
                   requirementMet
-                    ? 'border-emerald-500/40'
+                    ? 'border-emerald-500/40 dark:border-emerald-400/50'
                     : canStillMakeCut
                       ? 'border-primary/40'
-                      : 'border-rose-500/40'
+                      : 'border-rose-500/40 dark:border-rose-400/50'
                 } ${potentialBarClass}`}
                 aria-hidden="true"
               />

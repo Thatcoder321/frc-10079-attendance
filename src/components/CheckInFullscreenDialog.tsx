@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { ThemeToggle } from './ThemeToggle';
 import { useSchedule } from '../context/ScheduleContext';
 import {
   formatDisplayDate,
@@ -118,17 +119,20 @@ export const CheckInFullscreenDialog = forwardRef<
           </div>
         </div>
 
-        <button
-          type="button"
-          autoFocus
-          onClick={handleExit}
-          className="inline-flex items-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change"
-        >
-          <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-            fullscreen_exit
-          </span>
-          <span>Exit Fullscreen</span>
-        </button>
+        <div className="flex items-center gap-gutter-sm shrink-0">
+          <ThemeToggle />
+          <button
+            type="button"
+            autoFocus
+            onClick={handleExit}
+            className="inline-flex items-center gap-gutter-xs px-gutter-md py-2 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover font-label text-label-md transition-colors duration-state-change"
+          >
+            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              fullscreen_exit
+            </span>
+            <span>Exit Fullscreen</span>
+          </button>
+        </div>
       </header>
 
       {/* Main Fullscreen Check-In Stage */}
@@ -137,7 +141,7 @@ export const CheckInFullscreenDialog = forwardRef<
           {/* Left: High-Contrast Scannable QR Code */}
           <div className="flex flex-col items-center gap-gutter-md">
             <div
-              className="w-72 h-72 sm:w-80 sm:h-80 lg:w-96 lg:h-96 p-5 bg-surface border-2 border-outline-strong rounded-lg flex items-center justify-center [&>svg]:w-full [&>svg]:h-full"
+              className="w-72 h-72 sm:w-80 sm:h-80 lg:w-96 lg:h-96 p-5 bg-white border-2 border-outline-strong rounded-lg flex items-center justify-center [&>svg]:w-full [&>svg]:h-full"
               aria-label="Scannable check-in QR code"
               dangerouslySetInnerHTML={{ __html: qrSvg }}
             />

@@ -35,7 +35,7 @@ export function AbsenceExcuseButton({
             setPending(false);
           }
         }}
-        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 hover:border-emerald-400 text-emerald-800 font-label text-label-sm transition-colors duration-state-change shrink-0 disabled:opacity-50"
+        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 hover:border-emerald-400 text-emerald-800 dark:bg-emerald-950/60 dark:border-emerald-700/70 dark:hover:bg-emerald-900/60 dark:hover:border-emerald-500 dark:text-emerald-200 font-label text-label-sm transition-colors duration-state-change shrink-0 disabled:opacity-50"
       >
         <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
           check_circle

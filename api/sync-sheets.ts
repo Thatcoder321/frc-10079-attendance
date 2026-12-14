@@ -55,7 +55,7 @@ const PRE_WEBSITE_END_DATE = '2026-11-12';
 // Keep in sync with UNACKNOWLEDGED_FORCE_SIGNOUT_CUTOFF_DATE in src/lib/dateUtils.ts.
 const FORCE_SIGNOUT_FLAG_CUTOFF_DATE = '2026-12-07';
 const PRE_WEBSITE_MINUTES_BY_MEMBER: Readonly<Record<string, number>> = {
-  aaron: 1114,
+  aaryan: 1114,
   abby: 1511,
   alex: 504,
   alyson: 747,

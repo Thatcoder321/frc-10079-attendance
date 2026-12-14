@@ -36,9 +36,9 @@ export function StatusBadge({
         <span
           role="status"
           title="Signed in late (tardy or reported absence)"
-          className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 shrink-0"
+          className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 dark:bg-amber-950/60 dark:border-amber-700/70 dark:text-amber-200 shrink-0"
         >
-          <span className="w-2 h-2 rounded-full bg-amber-600" aria-hidden="true" />
+          <span className="w-2 h-2 rounded-full bg-amber-600 dark:bg-amber-400" aria-hidden="true" />
           <span className="font-label text-label-sm whitespace-nowrap">{label}</span>
         </span>
       );
@@ -49,7 +49,7 @@ export function StatusBadge({
         role="status"
         className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-primary-container text-on-primary-container shrink-0"
       >
-        <span className="w-2 h-2 rounded-full bg-primary" aria-hidden="true" />
+        <span className="w-2 h-2 rounded-full bg-primary dark:bg-blue-400" aria-hidden="true" />
         <span className="font-label text-label-sm whitespace-nowrap">{label}</span>
       </span>
     );
@@ -66,9 +66,9 @@ export function StatusBadge({
           title={`Did not acknowledge sign-out — auto force signed out at ${forceSignOutTimeLabel} (counted hours capped at ${endTimeLabel})${
             arrivedLate ? '; arrived late' : ''
           }`}
-          className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-rose-50 border border-rose-300 text-rose-900 shrink-0"
+          className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-rose-50 border border-rose-300 text-rose-900 dark:bg-rose-950/60 dark:border-rose-700/70 dark:text-rose-200 shrink-0"
         >
-          <span className="material-symbols-outlined text-[14px] text-rose-700" aria-hidden="true">
+          <span className="material-symbols-outlined text-[14px] text-rose-700 dark:text-rose-400" aria-hidden="true">
             warning
           </span>
           <span className="font-label text-label-sm whitespace-nowrap">{label}</span>
@@ -85,9 +85,9 @@ export function StatusBadge({
           title={`Signed out at ${actualLabel} past ${endTimeLabel} (counted hours capped at ${endTimeLabel})${
             arrivedLate ? '; arrived late' : ''
           }`}
-          className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 shrink-0"
+          className="inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 dark:bg-amber-950/60 dark:border-amber-700/70 dark:text-amber-200 shrink-0"
         >
-          <span className="material-symbols-outlined text-[14px] text-amber-700" aria-hidden="true">
+          <span className="material-symbols-outlined text-[14px] text-amber-700 dark:text-amber-400" aria-hidden="true">
             schedule
           </span>
           <span className="font-label text-label-sm whitespace-nowrap">{label}</span>
@@ -102,12 +102,12 @@ export function StatusBadge({
         title={arrivedLate ? 'Signed in late (tardy or reported absence)' : undefined}
         className={
           arrivedLate
-            ? 'inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 shrink-0'
+            ? 'inline-flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 dark:bg-amber-950/60 dark:border-amber-700/70 dark:text-amber-200 shrink-0'
             : 'inline-flex items-center px-3 py-1 rounded-full bg-secondary text-on-secondary shrink-0'
         }
       >
         {arrivedLate && (
-          <span className="w-2 h-2 rounded-full bg-amber-600" aria-hidden="true" />
+          <span className="w-2 h-2 rounded-full bg-amber-600 dark:bg-amber-400" aria-hidden="true" />
         )}
         <span className="font-label text-label-sm whitespace-nowrap">{label}</span>
       </span>
@@ -156,9 +156,9 @@ export function AbsenceStatusBadge({
     return (
       <span
         role="status"
-        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-rose-50 border border-rose-300 text-rose-800 shrink-0"
+        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-rose-50 border border-rose-300 text-rose-800 dark:bg-rose-950/60 dark:border-rose-700/70 dark:text-rose-200 shrink-0"
       >
-        <span className="w-2 h-2 rounded-full bg-rose-600" aria-hidden="true" />
+        <span className="w-2 h-2 rounded-full bg-rose-600 dark:bg-rose-400" aria-hidden="true" />
         <span className="font-label text-label-sm whitespace-nowrap">Unexcused</span>
       </span>
     );
@@ -168,9 +168,9 @@ export function AbsenceStatusBadge({
     return (
       <span
         role="status"
-        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-800 shrink-0"
+        className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-800 dark:bg-emerald-950/60 dark:border-emerald-700/70 dark:text-emerald-200 shrink-0"
       >
-        <span className="w-2 h-2 rounded-full bg-emerald-600" aria-hidden="true" />
+        <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400" aria-hidden="true" />
         <span className="font-label text-label-sm whitespace-nowrap">Excused</span>
       </span>
     );
@@ -195,7 +195,7 @@ export function AbsenceTypeBadge({
             ? `Tardy reported · Expected arrival around ${expectedArrivalTime}`
             : 'Tardy reported (arriving late)'
         }
-        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 font-label text-label-sm shrink-0"
+        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 dark:bg-amber-950/60 dark:border-amber-700/70 dark:text-amber-200 font-label text-label-sm shrink-0"
       >
         <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
           schedule
@@ -221,9 +221,9 @@ export function LateArrivalBadge({ enteredAt }: { enteredAt: number | null }) {
   return (
     <span
       role="status"
-      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 font-label text-label-sm shrink-0"
+      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-900 dark:bg-amber-950/60 dark:border-amber-700/70 dark:text-amber-200 font-label text-label-sm shrink-0"
     >
-      <span className="w-2 h-2 rounded-full bg-amber-600" aria-hidden="true" />
+      <span className="w-2 h-2 rounded-full bg-amber-600 dark:bg-amber-400" aria-hidden="true" />
       <span className="whitespace-nowrap">
         Signed in late{enteredAt ? ` (${formatTime(enteredAt)})` : ''}
       </span>

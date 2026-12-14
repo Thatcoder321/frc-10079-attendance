@@ -3,6 +3,27 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('frc10079_color_scheme');
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          var root = document.documentElement;
+          if (stored === 'light' || stored === 'dark') {
+            if (meta) meta.setAttribute('content', stored);
+            root.classList.toggle('dark', stored === 'dark');
+            root.classList.toggle('light', stored === 'light');
+          } else {
+            if (meta) meta.setAttribute('content', 'light dark');
+            var prefersDark =
+              window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+            root.classList.toggle('dark', prefersDark);
+            root.classList.remove('light');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <title>FRC Team 10079 · Attendance</title>
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />

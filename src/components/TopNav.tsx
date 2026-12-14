@@ -1,4 +1,5 @@
 import { Link, NavLink } from 'react-router-dom';
+import { ThemeToggle } from './ThemeToggle';
 import { useAuth } from '../context/AuthContext';
 import { isFirebaseConfigured } from '../lib/firebase';
 
@@ -70,8 +71,9 @@ export function TopNav() {
             </div>
           </nav>
 
-          {/* Right: Crisp Black-Outlined Admin Pill */}
-          <div className="flex items-center shrink-0">
+          {/* Right: Theme Toggle + Crisp Outlined Admin Pill */}
+          <div className="flex items-center gap-gutter-xs sm:gap-gutter-sm shrink-0">
+            <ThemeToggle />
             <Link
               to={admin || unlockSession ? '/admin' : '/admin/signin'}
               className="inline-flex items-center justify-center gap-gutter-xs px-3 sm:px-gutter-md py-1.5 sm:py-2 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change"

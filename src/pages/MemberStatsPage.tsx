@@ -87,9 +87,9 @@ function renderTimelineBadge(
         <span
           role="status"
           title="Signed in late after reporting an absence"
-          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 shrink-0"
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 dark:bg-amber-950/60 dark:border-amber-700/70 dark:text-amber-200 shrink-0"
         >
-          <span className="w-2 h-2 rounded-full bg-amber-600" aria-hidden="true" />
+          <span className="w-2 h-2 rounded-full bg-amber-600 dark:bg-amber-400" aria-hidden="true" />
           <span className="font-label text-label-sm whitespace-nowrap">Attended · Late</span>
         </span>
       );
@@ -97,9 +97,9 @@ function renderTimelineBadge(
     return (
       <span
         role="status"
-        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-800 shrink-0"
+        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-800 dark:bg-emerald-950/60 dark:border-emerald-700/70 dark:text-emerald-200 shrink-0"
       >
-        <span className="w-2 h-2 rounded-full bg-emerald-600" aria-hidden="true" />
+        <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400" aria-hidden="true" />
         <span className="font-label text-label-sm whitespace-nowrap">Attended</span>
       </span>
     );
@@ -428,7 +428,7 @@ export function MemberStatsPage() {
                         overview.todayRecord,
                         sortedMemberAbsences.find((a) => a.date === todayKey) ?? null
                       )
-                        ? 'text-amber-900'
+                        ? 'text-amber-900 dark:text-amber-300'
                         : 'text-on-primary-container'
                     }`}
                   >
@@ -438,8 +438,8 @@ export function MemberStatsPage() {
                           overview.todayRecord,
                           sortedMemberAbsences.find((a) => a.date === todayKey) ?? null
                         )
-                          ? 'bg-amber-600'
-                          : 'bg-primary'
+                          ? 'bg-amber-600 dark:bg-amber-400'
+                          : 'bg-primary dark:bg-blue-400'
                       }`}
                       aria-hidden="true"
                     />
@@ -846,7 +846,7 @@ export function MemberStatsPage() {
                                   {formatTime(rec?.leftAt ?? null)}
                                 </span>
                                 {lateCheckOutAt && (
-                                  <span className="font-body text-[11px] text-amber-800">
+                                  <span className="font-body text-[11px] text-amber-800 dark:text-amber-300">
                                     Actual {formatTime(lateCheckOutAt)}
                                   </span>
                                 )}
@@ -955,7 +955,7 @@ export function MemberStatsPage() {
                                 <td className="py-3 px-gutter-md font-mono text-mono-sm tabular-nums text-on-surface">
                                   {formatTime(rec?.leftAt ?? null)}
                                   {lateCheckOutAt && (
-                                    <span className="block font-body text-[11px] text-amber-800">
+                                    <span className="block font-body text-[11px] text-amber-800 dark:text-amber-300">
                                       Clicked out {formatTime(lateCheckOutAt)}
                                     </span>
                                   )}

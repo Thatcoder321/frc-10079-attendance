@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { ThemeToggle } from '../components/ThemeToggle';
 import { useAuth } from '../context/AuthContext';
 import {
   formatPasswordResetWait,
@@ -225,7 +226,10 @@ export function AdminSignInPage() {
   };
 
   return (
-    <main className="min-h-screen flex flex-col items-center justify-center px-gutter-md py-gutter-xl bg-surface-canvas">
+    <main className="relative min-h-screen flex flex-col items-center justify-center px-gutter-md py-gutter-xl bg-surface-canvas">
+      <div className="fixed top-gutter-md right-gutter-md z-20">
+        <ThemeToggle />
+      </div>
       <div className="w-full max-w-md flex flex-col items-center gap-gutter-lg">
         {/* Centered Authentication Card */}
         <article className="w-full bg-surface border border-outline rounded-lg p-gutter-lg sm:p-gutter-xl flex flex-col gap-gutter-lg">

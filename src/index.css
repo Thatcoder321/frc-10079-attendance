@@ -2,6 +2,80 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer base {
+  :root {
+    color-scheme: light dark;
+    --color-primary: 26 115 232;
+    --color-on-primary: 255 255 255;
+    --color-primary-hover: 21 87 176;
+    --color-primary-container: 232 240 254;
+    --color-on-primary-container: 21 87 176;
+    --color-secondary: 10 10 10;
+    --color-on-secondary: 255 255 255;
+    --color-surface: 255 255 255;
+    --color-on-surface: 10 10 10;
+    --color-surface-canvas: 247 249 252;
+    --color-on-surface-variant: 82 82 91;
+    --color-outline: 228 228 231;
+    --color-outline-strong: 10 10 10;
+    --color-surface-hover: 244 244 245;
+
+    accent-color: rgb(var(--color-primary));
+  }
+
+  :root.dark {
+    color-scheme: dark;
+    --color-primary: 37 99 235;
+    --color-on-primary: 255 255 255;
+    --color-primary-hover: 29 78 216;
+    --color-primary-container: 20 38 69;
+    --color-on-primary-container: 147 197 253;
+    --color-secondary: 39 46 63;
+    --color-on-secondary: 236 240 248;
+    --color-surface: 20 24 33;
+    --color-on-surface: 244 246 251;
+    --color-surface-canvas: 9 11 16;
+    --color-on-surface-variant: 161 168 184;
+    --color-outline: 54 63 84;
+    --color-outline-strong: 113 124 148;
+    --color-surface-hover: 31 37 50;
+  }
+
+  :root.light {
+    color-scheme: light;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not(.light) {
+      --color-primary: 37 99 235;
+      --color-on-primary: 255 255 255;
+      --color-primary-hover: 29 78 216;
+      --color-primary-container: 20 38 69;
+      --color-on-primary-container: 147 197 253;
+      --color-secondary: 39 46 63;
+      --color-on-secondary: 236 240 248;
+      --color-surface: 20 24 33;
+      --color-on-surface: 244 246 251;
+      --color-surface-canvas: 9 11 16;
+      --color-on-surface-variant: 161 168 184;
+      --color-outline: 54 63 84;
+      --color-outline-strong: 113 124 148;
+      --color-surface-hover: 31 37 50;
+    }
+  }
+
+  *,
+  ::before,
+  ::after {
+    --tw-ring-offset-color: rgb(var(--color-surface));
+  }
+
+  [type='checkbox'],
+  [type='radio'] {
+    background-color: rgb(var(--color-surface));
+  }
+}
+
 .material-symbols-outlined,
 .material-symbols-rounded,
 .material-symbols-sharp,
@@ -28,12 +102,24 @@ dialog::backdrop {
   overscroll-behavior: contain;
 }
 
+:root.dark dialog::backdrop {
+  background: rgba(0, 0, 0, 0.72);
+}
+
 dialog.calendar-popover-dialog::backdrop {
   background: rgba(10, 10, 10, 0.24);
+}
+
+:root.dark dialog.calendar-popover-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
 }
 
 @media (min-width: 640px) {
   dialog.calendar-popover-dialog::backdrop {
     background: rgba(10, 10, 10, 0.06);
+  }
+
+  :root.dark dialog.calendar-popover-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.2);
   }
 }

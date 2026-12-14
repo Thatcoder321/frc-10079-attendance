@@ -13,6 +13,7 @@ import { ImportPastAttendanceDialog } from '../components/ImportPastAttendanceDi
 import { MemberSummarySection } from '../components/MemberSummarySection';
 import { RosterDialog } from '../components/RosterDialog';
 import { ScheduleDialog } from '../components/ScheduleDialog';
+import { ThemeToggle } from '../components/ThemeToggle';
 import { AbsenceExcuseButton } from '../components/AbsenceExcuseButton';
 import {
   AbsenceStatusBadge,
@@ -611,6 +612,7 @@ export function AdminDashboardPage() {
             </Link>
 
             <div className="flex items-center gap-2 sm:gap-gutter-md shrink-0">
+              <ThemeToggle />
               <span
                 role="status"
                 aria-label={`Session expires in ${countdownLabel}`}
@@ -846,6 +848,8 @@ export function AdminDashboardPage() {
               </span>
             </button>
 
+            <ThemeToggle />
+
             <div className="flex items-center gap-gutter-sm pl-2 sm:pl-gutter-sm border-l border-outline">
               <div className="hidden sm:flex items-center gap-gutter-xs px-3 py-1 rounded-full bg-surface-canvas border border-outline">
                 <span className="material-symbols-outlined text-[16px] text-on-surface-variant" aria-hidden="true">
@@ -959,7 +963,7 @@ export function AdminDashboardPage() {
             {/* QR Code + Large Spaced Monospace 6-Digit PIN */}
             <div className="flex flex-col sm:flex-row items-center gap-gutter-lg py-gutter-xs">
               <div
-                className="w-36 h-36 p-3 bg-surface border border-outline rounded-md flex items-center justify-center shrink-0 [&>svg]:w-full [&>svg]:h-full"
+                className="w-36 h-36 p-3 bg-white border border-outline rounded-md flex items-center justify-center shrink-0 [&>svg]:w-full [&>svg]:h-full"
                 aria-label="Check-in QR code"
                 dangerouslySetInnerHTML={
                   qrSvg
@@ -1059,7 +1063,7 @@ export function AdminDashboardPage() {
                         setAttendanceLogExpanded(true);
                         setStatusFilter('forced');
                       }}
-                      className="text-left font-body text-body-sm text-rose-700 font-medium hover:underline underline-offset-4"
+                      className="text-left font-body text-body-sm text-rose-700 dark:text-rose-300 font-medium hover:underline underline-offset-4"
                     >
                       {stats.forceSignedOutCount} never signed out (forced {forceLabel})
                     </button>
@@ -1071,7 +1075,7 @@ export function AdminDashboardPage() {
                         setAttendanceLogExpanded(true);
                         setStatusFilter('forced');
                       }}
-                      className="text-left font-body text-body-sm text-amber-800 font-medium hover:underline underline-offset-4"
+                      className="text-left font-body text-body-sm text-amber-800 dark:text-amber-300 font-medium hover:underline underline-offset-4"
                     >
                       {stats.lateCheckOutCount} signed out past {endLabel}
                     </button>
@@ -1099,7 +1103,7 @@ export function AdminDashboardPage() {
                     <a
                       href="#upcoming-absences-section"
                       onClick={() => setAbsencesLogExpanded(true)}
-                      className="font-body text-body-sm text-amber-800 hover:underline underline-offset-4"
+                      className="font-body text-body-sm text-amber-800 dark:text-amber-300 hover:underline underline-offset-4"
                     >
                       {stats.pendingTardies} {stats.pendingTardies === 1 ? 'tardy' : 'tardies'} expected
                     </a>
@@ -1367,11 +1371,11 @@ export function AdminDashboardPage() {
           {stats.forceSignedOutCount > 0 && (
             <div
               role="status"
-              className="px-gutter-md sm:px-gutter-lg py-3 border-b border-rose-200 bg-rose-50 text-rose-900 flex flex-wrap items-center justify-between gap-gutter-md"
+              className="px-gutter-md sm:px-gutter-lg py-3 border-b border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-200 flex flex-wrap items-center justify-between gap-gutter-md"
             >
               <div className="flex items-start gap-gutter-xs min-w-0">
                 <span
-                  className="material-symbols-outlined text-[18px] text-rose-700 shrink-0 mt-0.5"
+                  className="material-symbols-outlined text-[18px] text-rose-700 dark:text-rose-400 shrink-0 mt-0.5"
                   aria-hidden="true"
                 >
                   warning
@@ -1389,7 +1393,7 @@ export function AdminDashboardPage() {
                   setAttendanceLogExpanded(true);
                   setStatusFilter(statusFilter === 'forced' ? 'all' : 'forced');
                 }}
-                className="px-3 py-1 rounded-full bg-surface border border-rose-300 hover:bg-rose-100 text-rose-900 font-label text-label-sm shrink-0 transition-colors duration-state-change"
+                className="px-3 py-1 rounded-full bg-surface border border-rose-300 hover:bg-rose-100 text-rose-900 dark:border-rose-700 dark:hover:bg-rose-950/80 dark:text-rose-200 font-label text-label-sm shrink-0 transition-colors duration-state-change"
               >
                 {statusFilter === 'forced' ? 'Show All' : 'Show Only Flagged'}
               </button>
@@ -1399,11 +1403,11 @@ export function AdminDashboardPage() {
           {stats.lateCheckOutCount > 0 && (
             <div
               role="status"
-              className="px-gutter-md sm:px-gutter-lg py-2.5 border-b border-amber-200 bg-amber-50 text-amber-900 flex flex-wrap items-center justify-between gap-gutter-md"
+              className="px-gutter-md sm:px-gutter-lg py-2.5 border-b border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/55 dark:text-amber-200 flex flex-wrap items-center justify-between gap-gutter-md"
             >
               <div className="flex items-start gap-gutter-xs min-w-0">
                 <span
-                  className="material-symbols-outlined text-[18px] text-amber-700 shrink-0 mt-0.5"
+                  className="material-symbols-outlined text-[18px] text-amber-700 dark:text-amber-400 shrink-0 mt-0.5"
                   aria-hidden="true"
                 >
                   schedule
@@ -1425,7 +1429,7 @@ export function AdminDashboardPage() {
                     setAttendanceLogExpanded(true);
                     setStatusFilter(statusFilter === 'forced' ? 'all' : 'forced');
                   }}
-                  className="px-3 py-1 rounded-full bg-surface border border-amber-300 hover:bg-amber-100 text-amber-900 font-label text-label-sm shrink-0 transition-colors duration-state-change"
+                  className="px-3 py-1 rounded-full bg-surface border border-amber-300 hover:bg-amber-100 text-amber-900 dark:border-amber-700 dark:hover:bg-amber-950/80 dark:text-amber-200 font-label text-label-sm shrink-0 transition-colors duration-state-change"
                 >
                   {statusFilter === 'forced' ? 'Show All' : 'Show Only Flagged'}
                 </button>
@@ -1439,7 +1443,7 @@ export function AdminDashboardPage() {
               className="px-gutter-md sm:px-gutter-lg py-2.5 border-b border-outline bg-surface-canvas text-on-surface-variant flex items-start gap-gutter-xs"
             >
               <span
-                className="material-symbols-outlined text-[18px] text-amber-700 shrink-0 mt-0.5"
+                className="material-symbols-outlined text-[18px] text-amber-700 dark:text-amber-400 shrink-0 mt-0.5"
                 aria-hidden="true"
               >
                 schedule
@@ -1532,12 +1536,12 @@ export function AdminDashboardPage() {
                           {formatTime(row.leftAt)}
                         </span>
                         {row.forceSignedOut && (
-                          <span className="block font-body text-[11px] text-rose-700">
+                          <span className="block font-body text-[11px] text-rose-700 dark:text-rose-300">
                             Forced {forceLabel} (no sign-out)
                           </span>
                         )}
                         {!row.forceSignedOut && row.lateCheckOutAt && (
-                          <span className="block font-body text-[11px] text-amber-800">
+                          <span className="block font-body text-[11px] text-amber-800 dark:text-amber-300">
                             Clicked out {formatTime(row.lateCheckOutAt)}
                           </span>
                         )}
