@@ -43,6 +43,7 @@ import {
   subscribeLockedDeviceMember,
   type LockedDeviceMember,
 } from '../lib/memberStorage';
+import { useRemoteDeviceLockSync } from '../lib/useRemoteDeviceLockSync';
 import type { AbsenceRecord, AttendanceRecord, TeamMember } from '../types/attendance';
 
 type MeetingFilter = 'all' | 'attended' | 'missed';
@@ -195,6 +196,8 @@ export function MemberStatsPage() {
   useEffect(() => {
     return subscribeMembers(setMembers);
   }, []);
+
+  useRemoteDeviceLockSync(lockedMember, members);
 
   useEffect(() => {
     const id = window.setInterval(() => {

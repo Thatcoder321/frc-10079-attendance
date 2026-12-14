@@ -66,6 +66,7 @@ import {
   subscribeLockedDeviceMember,
   type LockedDeviceMember,
 } from '../lib/memberStorage';
+import { useRemoteDeviceLockSync } from '../lib/useRemoteDeviceLockSync';
 import { clearUnlockSession } from '../lib/unlockSession';
 import type {
   AbsenceRecord,
@@ -233,6 +234,8 @@ export function AdminDashboardPage() {
   useEffect(() => {
     return subscribeLockedDeviceMember(setLockedDeviceMember);
   }, []);
+
+  useRemoteDeviceLockSync(lockedDeviceMember, members);
 
   useEffect(() => {
     if (!summaryMember && members.length > 0) {

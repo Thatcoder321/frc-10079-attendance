@@ -879,6 +879,40 @@ export async function addMember(name: string, subteam: string = ''): Promise<voi
   });
 }
 
+export async function resetMemberDeviceLock(
+  member: Pick<TeamMember, 'id' | 'deviceLockResetBefore'>
+): Promise<number> {
+  const memberId = member.id.trim();
+  if (!memberId) {
+    throw new Error('Member ID is required to reset a device lock.');
+  }
+  const previousReset =
+    typeof member.deviceLockResetBefore === 'number' &&
+    Number.isFinite(member.deviceLockResetBefore)
+      ? member.deviceLockResetBefore
+      : 0;
+  const resetBefore = Math.max(Date.now(), previousReset + 1000);
+
+  if (!isFirebaseConfigured || !db) {
+    const store = readDemoStore();
+    const idx = store.members.findIndex((m) => m.id === memberId);
+    if (idx < 0) {
+      throw new Error('Member not found on roster.');
+    }
+    store.members[idx] = {
+      ...store.members[idx],
+      deviceLockResetBefore: resetBefore,
+    };
+    writeDemoStore(store);
+    return resetBefore;
+  }
+
+  await updateDoc(doc(db, 'members', memberId), {
+    deviceLockResetBefore: resetBefore,
+  });
+  return resetBefore;
+}
+
 export async function removeMember(memberId: string): Promise<void> {
   if (!isFirebaseConfigured || !db) {
     const store = readDemoStore();

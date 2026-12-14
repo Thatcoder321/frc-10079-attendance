@@ -1,3 +1,5 @@
+import type { TeamMember } from '../types/attendance';
+
 const SAVED_MEMBER_STORAGE_KEY = 'frc10079_selected_member_v1';
 const LOCKED_MEMBER_STORAGE_KEY = 'frc10079_locked_member_v1';
 const DEVICE_LOCK_EVENT = 'frc10079:device-member-lock-change';
@@ -55,7 +57,10 @@ export function loadLockedDeviceMember(): LockedDeviceMember | null {
     return {
       memberId,
       memberName,
-      lockedAt: typeof parsed.lockedAt === 'number' ? parsed.lockedAt : Date.now(),
+      lockedAt:
+        typeof parsed.lockedAt === 'number' && Number.isFinite(parsed.lockedAt)
+          ? parsed.lockedAt
+          : 0,
       lockedBy: parsed.lockedBy === 'absence' ? 'absence' : 'check-in',
     };
   } catch {
@@ -67,6 +72,7 @@ export function lockDeviceMember(input: {
   memberId: string;
   memberName: string;
   lockedBy: 'check-in' | 'absence';
+  minLockedAt?: number;
 }): LockedDeviceMember {
   const existing = loadLockedDeviceMember();
   if (existing) {
@@ -76,7 +82,7 @@ export function lockDeviceMember(input: {
   const nextLock: LockedDeviceMember = {
     memberId: input.memberId.trim(),
     memberName: input.memberName.trim(),
-    lockedAt: Date.now(),
+    lockedAt: Math.max(Date.now(), input.minLockedAt ?? 0),
     lockedBy: input.lockedBy,
   };
 
@@ -106,6 +112,26 @@ export function clearLockedDeviceMember(): void {
   } catch {
     // Ignore storage quota / private mode restrictions
   }
+}
+
+export function reconcileRemoteDeviceLock(
+  lockedMember: LockedDeviceMember | null,
+  members: TeamMember[]
+): boolean {
+  if (!lockedMember || members.length === 0) return false;
+  const rosterMember = members.find((m) => m.id === lockedMember.memberId);
+  if (
+    !rosterMember ||
+    typeof rosterMember.deviceLockResetBefore !== 'number' ||
+    !Number.isFinite(rosterMember.deviceLockResetBefore)
+  ) {
+    return false;
+  }
+  if (lockedMember.lockedAt <= rosterMember.deviceLockResetBefore) {
+    clearLockedDeviceMember();
+    return true;
+  }
+  return false;
 }
 
 export function subscribeLockedDeviceMember(

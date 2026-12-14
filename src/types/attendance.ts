@@ -8,6 +8,7 @@ export interface TeamMember {
   subteam: string;
   fullName?: string;
   pastMeetingsCount?: number;
+  deviceLockResetBefore?: number;
   createdAt: number;
 }
 

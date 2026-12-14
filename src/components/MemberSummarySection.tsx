@@ -15,6 +15,7 @@ import {
   deleteAttendanceRecord,
   formatMethodLabel,
   normalizeAttendanceRecord,
+  resetMemberDeviceLock,
   subscribeAllAttendance,
   subscribeAttendanceForMember,
 } from '../lib/attendanceService';
@@ -89,11 +90,14 @@ export function MemberSummarySection({
   const [meetingSearch, setMeetingSearch] = useState('');
   const [absenceFilter, setAbsenceFilter] = useState<MemberAbsenceFilter>('all');
   const [absenceSearch, setAbsenceSearch] = useState('');
+  const [resettingLock, setResettingLock] = useState(false);
+  const [lockResetBanner, setLockResetBanner] = useState('');
 
   useEffect(() => {
     setMeetingSearch('');
     setAbsenceSearch('');
     setAbsenceFilter('all');
+    setLockResetBanner('');
 
     if (!selectedMemberKey) {
       setRawRecords([]);
@@ -408,7 +412,64 @@ export function MemberSummarySection({
                   : 'No website check-ins recorded yet'}
               </p>
             </div>
+
+            {rosterMember && (
+              <button
+                type="button"
+                disabled={resettingLock}
+                onClick={async () => {
+                  if (
+                    !window.confirm(
+                      `Clear the device name lock for ${displayName}? Any device locked to ${displayName} before right now will be unlocked the next time it opens the site.`
+                    )
+                  ) {
+                    return;
+                  }
+                  setResettingLock(true);
+                  setLockResetBanner('');
+                  try {
+                    await resetMemberDeviceLock(rosterMember);
+                    setLockResetBanner(
+                      `Remote device lock cleared for ${displayName}. Any device previously locked to ${displayName} will unlock on its next load.`
+                    );
+                  } finally {
+                    setResettingLock(false);
+                  }
+                }}
+                title={`Remotely clear any device locked to ${displayName}`}
+                className="inline-flex items-center gap-gutter-xs px-3 py-1.5 rounded-full bg-surface text-on-surface border border-outline-strong hover:bg-surface-hover font-label text-label-sm transition-colors duration-state-change shrink-0 disabled:opacity-50"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  lock_open
+                </span>
+                <span>{resettingLock ? 'Clearing Lock...' : 'Clear Device Lock'}</span>
+              </button>
+            )}
           </div>
+
+          {lockResetBanner && (
+            <div
+              role="status"
+              className="rounded-md bg-primary-container/60 border border-primary/30 px-gutter-md py-2.5 flex items-center justify-between gap-gutter-md text-on-primary-container"
+            >
+              <div className="flex items-center gap-gutter-xs min-w-0">
+                <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
+                  lock_open
+                </span>
+                <p className="font-body text-body-sm">{lockResetBanner}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLockResetBanner('')}
+                aria-label="Dismiss lock reset notice"
+                className="w-7 h-7 rounded-full inline-flex items-center justify-center hover:bg-surface-hover shrink-0"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  close
+                </span>
+              </button>
+            </div>
+          )}
 
           {/* 4 Summary Metric Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-gutter-md">

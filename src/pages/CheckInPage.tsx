@@ -42,6 +42,7 @@ import {
   subscribeLockedDeviceMember,
   type LockedDeviceMember,
 } from '../lib/memberStorage';
+import { useRemoteDeviceLockSync } from '../lib/useRemoteDeviceLockSync';
 import type { AbsenceRecord, AttendanceRecord, AttendanceStatus, TeamMember } from '../types/attendance';
 
 export function CheckInPage() {
@@ -112,6 +113,8 @@ export function CheckInPage() {
   }, []);
 
   const effectiveMemberId = lockedMember ? lockedMember.memberId : selectedMemberId;
+
+  useRemoteDeviceLockSync(lockedMember, members);
 
   useEffect(() => {
     if (!effectiveMemberId) return;
@@ -299,6 +302,10 @@ export function CheckInPage() {
         memberId: activeMember.key,
         memberName: activeMember.name,
         lockedBy: 'check-in',
+        minLockedAt:
+          typeof selectedRosterMember?.deviceLockResetBefore === 'number'
+            ? selectedRosterMember.deviceLockResetBefore + 1
+            : undefined,
       });
       const isLateArrival = Boolean(updated.arrivedLate || memberAbsenceToday);
       setFeedback({

@@ -39,6 +39,7 @@ import {
   subscribeLockedDeviceMember,
   type LockedDeviceMember,
 } from '../lib/memberStorage';
+import { useRemoteDeviceLockSync } from '../lib/useRemoteDeviceLockSync';
 import type {
   AbsenceRecord,
   AbsenceReportType,
@@ -241,6 +242,8 @@ export function ReportAbsencePage() {
   }, []);
 
   const effectiveMemberId = lockedMember ? lockedMember.memberId : selectedMemberId;
+
+  useRemoteDeviceLockSync(lockedMember, members);
 
   useEffect(() => {
     if (!lockedMember) {
@@ -479,6 +482,10 @@ export function ReportAbsencePage() {
         memberId: resolvedMember.key,
         memberName: resolvedMember.name,
         lockedBy: 'absence',
+        minLockedAt:
+          typeof selectedRosterMember.deviceLockResetBefore === 'number'
+            ? selectedRosterMember.deviceLockResetBefore + 1
+            : undefined,
       });
 
       let emailSummarySuffix = '.';
