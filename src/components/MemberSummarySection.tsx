@@ -181,11 +181,12 @@ export function MemberSummarySection({
     return computeCompetitionEligibility({
       memberKey: selectedMemberKey,
       allAttendanceRecords: allAttendance,
+      memberAbsences,
       schedule,
       todayKey,
       nowMs,
     });
-  }, [allAttendance, allAttendanceLoaded, nowMs, schedule, selectedMemberKey, todayKey]);
+  }, [allAttendance, allAttendanceLoaded, memberAbsences, nowMs, schedule, selectedMemberKey, todayKey]);
 
   const fullName =
     rosterMember?.fullName && rosterMember.fullName !== displayName

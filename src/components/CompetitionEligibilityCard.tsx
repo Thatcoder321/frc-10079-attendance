@@ -20,6 +20,8 @@ export function CompetitionEligibilityCard({
     requiredMeetings,
     requiredPercent,
     attendedCount,
+    onSiteAttendedCount,
+    excusedAbsenceCount,
     heldMeetingsCount,
     remainingMeetingsCount,
     seasonPercent,
@@ -35,6 +37,8 @@ export function CompetitionEligibilityCard({
   const isMemberView = viewer === 'member';
   const subjectName = memberName?.trim() || 'This member';
   const pluralMeetings = (n: number) => (n === 1 ? 'meeting' : 'meetings');
+  const pluralExcused = (n: number) => (n === 1 ? 'excused absence' : 'excused absences');
+  const creditedBreakdown = `${onSiteAttendedCount} attended + ${excusedAbsenceCount} ${pluralExcused(excusedAbsenceCount)}`;
 
   const statusBadge = requirementMet
     ? {
@@ -79,9 +83,13 @@ export function CompetitionEligibilityCard({
     calloutStyle =
       'bg-emerald-50 border-emerald-300 text-emerald-900 dark:bg-emerald-950/55 dark:border-emerald-700/70 dark:text-emerald-200';
     calloutIcon = 'check_circle';
+    const metDetails =
+      excusedAbsenceCount > 0
+        ? `${attendedCount} of ${totalMeetings} meetings counted — ${creditedBreakdown}, ${seasonPercent}%`
+        : `${attendedCount} of ${totalMeetings} meetings attended, ${seasonPercent}%`;
     const baseText = isMemberView
-      ? `You’ve met the ${requiredPercent}% competition minimum (${attendedCount} of ${totalMeetings} meetings attended, ${seasonPercent}%).`
-      : `${subjectName} has met the ${requiredPercent}% competition minimum (${attendedCount} of ${totalMeetings} meetings attended, ${seasonPercent}%).`;
+      ? `You’ve met the ${requiredPercent}% competition minimum (${metDetails}).`
+      : `${subjectName} has met the ${requiredPercent}% competition minimum (${metDetails}).`;
     reassuranceText =
       remainingMeetingsCount > 0
         ? `${baseText} ${remainingMeetingsCount} ${
@@ -112,12 +120,18 @@ export function CompetitionEligibilityCard({
     calloutStyle =
       'bg-rose-50 border-rose-300 text-rose-900 dark:bg-rose-950/55 dark:border-rose-700/70 dark:text-rose-200';
     calloutIcon = 'info';
+    const progressSummary =
+      excusedAbsenceCount > 0
+        ? `${attendedCount} of ${totalMeetings} meetings counted (${creditedBreakdown}, ${seasonPercent}%)`
+        : `${attendedCount} of ${totalMeetings} meetings attended (${seasonPercent}%)`;
     reassuranceText =
       remainingMeetingsCount > 0 && !windowEnded
-        ? `${isMemberView ? 'You have' : `${subjectName} has`} attended ${attendedCount} of ${totalMeetings} meetings (${seasonPercent}%). With ${remainingMeetingsCount} ${pluralMeetings(
+        ? `${isMemberView ? 'You have' : `${subjectName} has`} ${
+            excusedAbsenceCount > 0 ? progressSummary : `attended ${attendedCount} of ${totalMeetings} meetings (${seasonPercent}%)`
+          }. With ${remainingMeetingsCount} ${pluralMeetings(
             remainingMeetingsCount
           )} left before Feb 14, the maximum possible is ${maxPossibleAttended}/${totalMeetings} (${maxPossiblePercent}%), which is below the ${requiredMeetings}-meeting (${requiredPercent}%) requirement.`
-        : `The Dec 1 – Feb 14 window ended with ${attendedCount} of ${totalMeetings} meetings attended (${seasonPercent}%), short of the ${requiredMeetings}-meeting (${requiredPercent}%) competition minimum.`;
+        : `The Dec 1 – Feb 14 window ended with ${progressSummary}, short of the ${requiredMeetings}-meeting (${requiredPercent}%) competition minimum.`;
   }
 
   const containerClass =
@@ -145,7 +159,7 @@ export function CompetitionEligibilityCard({
             </h3>
           </div>
           <p className="font-body text-body-sm text-on-surface-variant">
-            {requiredPercent}% minimum attendance ({requiredMeetings} of {totalMeetings} meetings) required to attend competitions.
+            {requiredPercent}% minimum attendance ({requiredMeetings} of {totalMeetings} meetings) required to attend competitions. Excused absences count toward this {totalMeetings}-meeting goal without adding meeting time.
           </p>
         </div>
 
@@ -188,7 +202,11 @@ export function CompetitionEligibilityCard({
             aria-valuemin={0}
             aria-valuemax={totalMeetings}
             aria-valuenow={Math.min(totalMeetings, attendedCount)}
-            aria-valuetext={`${attendedCount} of ${totalMeetings} meetings attended (${seasonPercent}%), ${requiredMeetings} needed for ${requiredPercent}% minimum, ${remainingMeetingsCount} meetings remaining`}
+            aria-valuetext={
+              excusedAbsenceCount > 0
+                ? `${attendedCount} of ${totalMeetings} meetings counted (${onSiteAttendedCount} attended + ${excusedAbsenceCount} excused, ${seasonPercent}%), ${requiredMeetings} needed for ${requiredPercent}% minimum, ${remainingMeetingsCount} meetings remaining`
+                : `${attendedCount} of ${totalMeetings} meetings attended (${seasonPercent}%), ${requiredMeetings} needed for ${requiredPercent}% minimum, ${remainingMeetingsCount} meetings remaining`
+            }
             aria-label="Competition attendance progress across 24 meetings"
             className={`relative w-full h-3.5 rounded-full border border-outline overflow-hidden ${trackBgClass}`}
           >
@@ -224,7 +242,11 @@ export function CompetitionEligibilityCard({
         <div className="flex flex-wrap items-center gap-x-gutter-md gap-y-1 pt-0.5 font-body text-body-sm text-on-surface-variant">
           <span className="inline-flex items-center gap-1.5">
             <span className={`w-2.5 h-2.5 rounded-sm ${attendedBarClass}`} aria-hidden="true" />
-            <span>Attended ({attendedCount})</span>
+            <span>
+              {excusedAbsenceCount > 0
+                ? `Counted (${attendedCount}: ${onSiteAttendedCount} attended + ${excusedAbsenceCount} excused)`
+                : `Attended (${attendedCount})`}
+            </span>
           </span>
           {remainingMeetingsCount > 0 && (
             <span className="inline-flex items-center gap-1.5">
@@ -250,7 +272,7 @@ export function CompetitionEligibilityCard({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
         <div className={tileClass}>
           <span className="font-label text-label-sm text-on-surface-variant">
-            Attended So Far
+            {excusedAbsenceCount > 0 ? 'Counted So Far' : 'Attended So Far'}
           </span>
           <span className="font-mono text-title-lg tabular-nums text-on-surface">
             {attendedCount} / {totalMeetings}{' '}
@@ -258,7 +280,9 @@ export function CompetitionEligibilityCard({
           </span>
           <span className="font-body text-body-sm text-on-surface-variant">
             {heldMeetingsCount > 0 && pacePercent !== null
-              ? `${pacePercent}% of ${heldMeetingsCount} held so far`
+              ? excusedAbsenceCount > 0
+                ? `${onSiteAttendedCount} attended + ${excusedAbsenceCount} excused · ${pacePercent}% of ${heldMeetingsCount} held`
+                : `${pacePercent}% of ${heldMeetingsCount} held so far`
               : 'No meetings logged yet'}
           </span>
         </div>

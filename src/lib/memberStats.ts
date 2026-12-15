@@ -118,6 +118,8 @@ export interface CompetitionEligibilityProgress {
   requiredMeetings: number;
   requiredPercent: number;
   attendedCount: number;
+  onSiteAttendedCount: number;
+  excusedAbsenceCount: number;
   heldMeetingsCount: number;
   remainingMeetingsCount: number;
   seasonPercent: number;
@@ -172,13 +174,21 @@ export interface MemberAttendanceOverview {
 export function computeCompetitionEligibility(input: {
   memberKey: string;
   allAttendanceRecords: AttendanceRecord[];
+  memberAbsences: AbsenceRecord[];
   schedule: MeetingSchedule;
   todayKey: string;
   nowMs: number;
 }): CompetitionEligibilityProgress {
-  const { memberKey, allAttendanceRecords, schedule, todayKey, nowMs } = input;
+  const {
+    memberKey,
+    allAttendanceRecords,
+    memberAbsences,
+    schedule,
+    todayKey,
+    nowMs,
+  } = input;
   const windowTeamDateSet = new Set<string>();
-  const memberWindowDateSet = new Set<string>();
+  const memberOnSiteDateSet = new Set<string>();
 
   for (const raw of allAttendanceRecords) {
     if (!raw.date || (raw.status !== 'in' && raw.status !== 'left')) continue;
@@ -186,22 +196,42 @@ export function computeCompetitionEligibility(input: {
     if (raw.date <= todayKey) {
       windowTeamDateSet.add(raw.date);
       if (raw.memberKey === memberKey) {
-        memberWindowDateSet.add(raw.date);
+        memberOnSiteDateSet.add(raw.date);
       }
     }
   }
 
-  const attendedCount = memberWindowDateSet.size;
+  // Excused absences count as 1 meeting toward the 24-meeting goal (no hours added),
+  // capped to held meeting dates in the competition window and never double-counted with attendance.
+  const memberExcusedDateSet = new Set<string>();
+  for (const absence of memberAbsences) {
+    if (!absence.date || (absence.memberKey && absence.memberKey !== memberKey)) continue;
+    if (absence.date < COMPETITION_WINDOW_START || absence.date > COMPETITION_WINDOW_END) continue;
+    if (absence.date > todayKey) continue;
+    if (isTardyRecord(absence)) continue;
+    const { classification } = parseAbsenceClassification(absence.reason);
+    if (classification !== 'excused') continue;
+    if (windowTeamDateSet.has(absence.date) && !memberOnSiteDateSet.has(absence.date)) {
+      memberExcusedDateSet.add(absence.date);
+    }
+  }
+
+  const onSiteAttendedCount = memberOnSiteDateSet.size;
+  const excusedAbsenceCount = memberExcusedDateSet.size;
+  const attendedCount = onSiteAttendedCount + excusedAbsenceCount;
+
   const todayInWindow =
     todayKey >= COMPETITION_WINDOW_START && todayKey <= COMPETITION_WINDOW_END;
   const todayHasTeamLog = todayInWindow && windowTeamDateSet.has(todayKey);
-  const todayAttendedByMember = todayInWindow && memberWindowDateSet.has(todayKey);
+  const todayCreditedByMember =
+    todayInWindow &&
+    (memberOnSiteDateSet.has(todayKey) || memberExcusedDateSet.has(todayKey));
   const todaySessionState = todayInWindow
     ? getMeetingSessionState(todayKey, new Date(nowMs), schedule)
     : null;
   const todayMeetingEnded = todaySessionState === 'grace' || todaySessionState === 'ended';
 
-  const excludeTodayAsElapsed = todayHasTeamLog && !todayAttendedByMember && !todayMeetingEnded;
+  const excludeTodayAsElapsed = todayHasTeamLog && !todayCreditedByMember && !todayMeetingEnded;
   const elapsedCount = excludeTodayAsElapsed
     ? Math.max(0, windowTeamDateSet.size - 1)
     : windowTeamDateSet.size;
@@ -243,6 +273,8 @@ export function computeCompetitionEligibility(input: {
     requiredMeetings: COMPETITION_REQUIRED_MEETINGS,
     requiredPercent: Math.round(COMPETITION_MIN_ATTENDANCE_RATE * 100),
     attendedCount,
+    onSiteAttendedCount,
+    excusedAbsenceCount,
     heldMeetingsCount,
     remainingMeetingsCount,
     seasonPercent,
@@ -548,6 +580,7 @@ export function computeMemberAttendanceOverview(input: {
   const competition = computeCompetitionEligibility({
     memberKey,
     allAttendanceRecords,
+    memberAbsences,
     schedule,
     todayKey,
     nowMs,
