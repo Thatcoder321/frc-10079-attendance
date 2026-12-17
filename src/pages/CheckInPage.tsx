@@ -25,6 +25,7 @@ import {
   formatTime,
   formatTimeHHMM,
   getLateSelfCheckOutAt,
+  getSelfCheckOutAfterCapAt,
   getMeetingDayConfig,
   getMeetingSessionState,
   getMeetingWindow,
@@ -239,6 +240,7 @@ export function CheckInPage() {
 
   const isForceSignedOut = isUnacknowledgedForceSignOut(memberRecord);
   const lateCheckOutAt = getLateSelfCheckOutAt(memberRecord, schedule);
+  const actualCheckOutAfterCapAt = getSelfCheckOutAfterCapAt(memberRecord, schedule);
   const isTardyToday = isTardyRecord(memberAbsenceToday);
   const isLateToday = isAttendanceLate(memberRecord, memberAbsenceToday);
   const enteredText = formatTime(memberRecord?.enteredAt ?? null);
@@ -354,11 +356,11 @@ export function CheckInPage() {
         subteam: '',
         schedule,
       });
-      const lateActual = getLateSelfCheckOutAt(updated, schedule);
+      const afterCapActual = getSelfCheckOutAfterCapAt(updated, schedule);
       setFeedback({
         type: 'success',
-        message: lateActual
-          ? `${updated.memberName} checked out at ${formatTime(lateActual)} (counted time capped at ${formatTime(updated.leftAt)}).`
+        message: afterCapActual
+          ? `${updated.memberName} checked out at ${formatTime(afterCapActual)} (counted time capped at ${formatTime(updated.leftAt)}).`
           : `${updated.memberName} checked out at ${formatTime(updated.leftAt)}.`,
       });
     } catch (err: unknown) {
@@ -661,7 +663,7 @@ export function CheckInPage() {
               <span className="font-mono text-mono-md tabular-nums text-on-surface">{enteredText}</span>
               <span className="font-body text-body-sm text-on-surface-variant">· Left:</span>
               <span className="font-mono text-mono-md tabular-nums text-on-surface">
-                {lateCheckOutAt ? `${leftText} (clicked ${formatTime(lateCheckOutAt)})` : leftText}
+                {actualCheckOutAfterCapAt ? `${leftText} (clicked ${formatTime(actualCheckOutAfterCapAt)})` : leftText}
               </span>
             </div>
 
@@ -855,7 +857,7 @@ export function CheckInPage() {
             <div className="flex flex-col gap-gutter-xs">
               <span className="font-label text-label-sm text-on-surface-variant">Left</span>
               <span className="font-mono text-mono-md tabular-nums text-on-surface">
-                {lateCheckOutAt ? `${leftText} (actual ${formatTime(lateCheckOutAt)})` : leftText}
+                {actualCheckOutAfterCapAt ? `${leftText} (actual ${formatTime(actualCheckOutAfterCapAt)})` : leftText}
               </span>
             </div>
             <div className="flex flex-col gap-gutter-xs">

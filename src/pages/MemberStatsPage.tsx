@@ -29,6 +29,7 @@ import {
   formatTimeHHMM,
   getAbsenceReportLabel,
   getLateSelfCheckOutAt,
+  getSelfCheckOutAfterCapAt,
   isAttendanceLate,
   isTardyRecord,
   isUnacknowledgedForceSignOut,
@@ -129,7 +130,8 @@ function getTimelineDetailsText(
   entry: MeetingTimelineEntry,
   endLabel: string,
   forceLabel: string,
-  lateCheckOutAt: number | null
+  lateCheckOutAt: number | null,
+  actualCheckOutAfterCapAt: number | null = null
 ): string {
   if (entry.record) {
     const rec = entry.record;
@@ -141,6 +143,8 @@ function getTimelineDetailsText(
     }
     if (lateCheckOutAt) {
       notes.push(`Signed out late at ${formatTime(lateCheckOutAt)} (capped at ${endLabel})`);
+    } else if (actualCheckOutAfterCapAt) {
+      notes.push(`Signed out at ${formatTime(actualCheckOutAfterCapAt)} (capped at ${endLabel})`);
     }
     if (entry.arrivedLate) {
       notes.push(
@@ -302,6 +306,7 @@ export function MemberStatsPage() {
         (isTardyRecord(entry.absence) ? ' tardy' : '');
 
       const lateCheckOutAt = getLateSelfCheckOutAt(entry.record, schedule);
+      const actualCheckOutAfterCapAt = getSelfCheckOutAfterCapAt(entry.record, schedule);
       const searchable = [
         `#${entry.meetingNumber}`,
         entry.date,
@@ -309,7 +314,13 @@ export function MemberStatsPage() {
         formatDisplayDate(entry.date),
         formatPickerDateLabel(entry.date),
         statusWords,
-        getTimelineDetailsText(entry, endLabel, forceLabel, lateCheckOutAt),
+        getTimelineDetailsText(
+          entry,
+          endLabel,
+          forceLabel,
+          lateCheckOutAt,
+          actualCheckOutAfterCapAt
+        ),
       ]
         .join(' ')
         .toLowerCase();
@@ -803,6 +814,7 @@ export function MemberStatsPage() {
                         const rec = entry.record;
                         const durationText = formatMinutesLabel(entry.durationMinutes);
                         const lateCheckOutAt = getLateSelfCheckOutAt(rec, schedule);
+                        const actualCheckOutAfterCapAt = getSelfCheckOutAfterCapAt(rec, schedule);
 
                         return (
                           <li
@@ -853,6 +865,11 @@ export function MemberStatsPage() {
                                     Actual {formatTime(lateCheckOutAt)}
                                   </span>
                                 )}
+                                {!lateCheckOutAt && actualCheckOutAfterCapAt && (
+                                  <span className="font-body text-[11px] text-on-surface-variant">
+                                    Actual {formatTime(actualCheckOutAfterCapAt)}
+                                  </span>
+                                )}
                               </div>
                               <div className="flex flex-col">
                                 <span className="font-label text-label-sm text-on-surface-variant">
@@ -865,7 +882,13 @@ export function MemberStatsPage() {
                             </div>
 
                             <p className="font-body text-body-sm text-on-surface-variant">
-                              {getTimelineDetailsText(entry, endLabel, forceLabel, lateCheckOutAt)}
+                              {getTimelineDetailsText(
+                                entry,
+                                endLabel,
+                                forceLabel,
+                                lateCheckOutAt,
+                                actualCheckOutAfterCapAt
+                              )}
                             </p>
                           </li>
                         );
@@ -922,6 +945,7 @@ export function MemberStatsPage() {
                             const rec = entry.record;
                             const durationText = formatMinutesLabel(entry.durationMinutes);
                             const lateCheckOutAt = getLateSelfCheckOutAt(rec, schedule);
+                            const actualCheckOutAfterCapAt = getSelfCheckOutAfterCapAt(rec, schedule);
 
                             return (
                               <tr
@@ -962,6 +986,11 @@ export function MemberStatsPage() {
                                       Clicked out {formatTime(lateCheckOutAt)}
                                     </span>
                                   )}
+                                  {!lateCheckOutAt && actualCheckOutAfterCapAt && (
+                                    <span className="block font-body text-[11px] text-on-surface-variant">
+                                      Clicked out {formatTime(actualCheckOutAfterCapAt)}
+                                    </span>
+                                  )}
                                 </td>
                                 <td
                                   className={`py-3 px-gutter-md font-mono text-mono-sm tabular-nums ${
@@ -975,7 +1004,13 @@ export function MemberStatsPage() {
                                   {durationText}
                                 </td>
                                 <td className="py-3 px-gutter-md font-body text-body-sm text-on-surface-variant">
-                                  {getTimelineDetailsText(entry, endLabel, forceLabel, lateCheckOutAt)}
+                                  {getTimelineDetailsText(
+                                    entry,
+                                    endLabel,
+                                    forceLabel,
+                                    lateCheckOutAt,
+                                    actualCheckOutAfterCapAt
+                                  )}
                                 </td>
                               </tr>
                             );

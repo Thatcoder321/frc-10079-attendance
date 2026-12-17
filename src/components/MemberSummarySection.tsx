@@ -29,6 +29,7 @@ import {
   formatTimeHHMM,
   getAbsenceReportLabel,
   getLateSelfCheckOutAt,
+  getSelfCheckOutAfterCapAt,
   getMeetingWindow,
   isAttendanceLate,
   isTardyRecord,
@@ -657,6 +658,7 @@ export function MemberSummarySection({
                     {filteredMeetings.map((rec) => {
                       const isForced = isUnacknowledgedForceSignOut(rec);
                       const lateCheckOutAt = getLateSelfCheckOutAt(rec, schedule);
+                      const actualCheckOutAfterCapAt = getSelfCheckOutAfterCapAt(rec, schedule);
                       const matchingNotice = absencesByDate.get(rec.date);
                       const isLate = isAttendanceLate(rec, matchingNotice);
                       const baseMethod = rec.imported
@@ -669,6 +671,10 @@ export function MemberSummarySection({
                       if (lateCheckOutAt) {
                         notes.push(
                           `Signed out late at ${formatTime(lateCheckOutAt)} (capped at ${endLabel})`
+                        );
+                      } else if (actualCheckOutAfterCapAt) {
+                        notes.push(
+                          `Signed out at ${formatTime(actualCheckOutAfterCapAt)} (capped at ${endLabel})`
                         );
                       }
                       if (isLate) {
@@ -726,6 +732,11 @@ export function MemberSummarySection({
                             {!isForced && lateCheckOutAt && (
                               <span className="block font-body text-[11px] text-amber-800 dark:text-amber-300">
                                 Clicked out {formatTime(lateCheckOutAt)}
+                              </span>
+                            )}
+                            {!isForced && !lateCheckOutAt && actualCheckOutAfterCapAt && (
+                              <span className="block font-body text-[11px] text-on-surface-variant">
+                                Clicked out {formatTime(actualCheckOutAfterCapAt)}
                               </span>
                             )}
                           </td>

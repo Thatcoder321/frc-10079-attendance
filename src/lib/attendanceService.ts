@@ -26,6 +26,7 @@ import {
 import {
   DEFAULT_TARDY_REASON,
   DEFAULT_MEETING_SCHEDULE,
+  LATE_CHECKOUT_RECORD_THRESHOLD_MS,
   formatDisplayDate,
   formatMeetingDays,
   formatShortDate,
@@ -1668,7 +1669,7 @@ export async function submitCheckOut(input: {
   const now = Date.now();
   const { endMs } = getMeetingWindow(input.dateKey, schedule);
   const leftAt = Math.min(now, endMs);
-  const actualLeftAt = now >= endMs + 60_000 ? now : null;
+  const actualLeftAt = now >= endMs + LATE_CHECKOUT_RECORD_THRESHOLD_MS ? now : null;
 
   if (!isFirebaseConfigured || !db) {
     const store = readDemoStore();

@@ -635,16 +635,16 @@ export function isUnacknowledgedForceSignOut(
   );
 }
 
-/**
- * Returns the timestamp when a member actually tapped Check Out more than a minute
- * past the meeting's capped end time (`endTime`), or null otherwise.
- */
-export function getLateSelfCheckOutAt(
+export const LATE_CHECKOUT_RECORD_THRESHOLD_MS = 60_000;
+export const LATE_CHECKOUT_FLAG_THRESHOLD_MS = 10 * 60_000;
+
+function getSelfCheckOutAfterCapAtWithThreshold(
   record:
     | Pick<AttendanceRecord, 'date' | 'status' | 'leftAt' | 'actualLeftAt' | 'forceSignedOut'>
     | null
     | undefined,
-  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
+  schedule: MeetingSchedule,
+  thresholdMs: number
 ): number | null {
   if (!record || record.status !== 'left' || record.forceSignedOut) {
     return null;
@@ -655,7 +655,44 @@ export function getLateSelfCheckOutAt(
   }
   const { endMs } = getMeetingWindow(record.date, schedule);
   const capMs = record.leftAt ?? endMs;
-  return actual >= capMs + 60_000 ? actual : null;
+  return actual >= capMs + thresholdMs ? actual : null;
+}
+
+/**
+ * Returns the timestamp when a member actually tapped Check Out at least 1 minute
+ * past the meeting's capped end time (`endTime`), or null otherwise.
+ */
+export function getSelfCheckOutAfterCapAt(
+  record:
+    | Pick<AttendanceRecord, 'date' | 'status' | 'leftAt' | 'actualLeftAt' | 'forceSignedOut'>
+    | null
+    | undefined,
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
+): number | null {
+  return getSelfCheckOutAfterCapAtWithThreshold(
+    record,
+    schedule,
+    LATE_CHECKOUT_RECORD_THRESHOLD_MS
+  );
+}
+
+/**
+ * Returns the timestamp when a member actually tapped Check Out at least 10 minutes
+ * past the meeting's capped end time (`endTime`), or null otherwise.
+ * Only check-outs 10+ minutes late are surfaced with yellow late-checkout flags.
+ */
+export function getLateSelfCheckOutAt(
+  record:
+    | Pick<AttendanceRecord, 'date' | 'status' | 'leftAt' | 'actualLeftAt' | 'forceSignedOut'>
+    | null
+    | undefined,
+  schedule: MeetingSchedule = DEFAULT_MEETING_SCHEDULE
+): number | null {
+  return getSelfCheckOutAfterCapAtWithThreshold(
+    record,
+    schedule,
+    LATE_CHECKOUT_FLAG_THRESHOLD_MS
+  );
 }
 
 export function generateSixDigitPin(): string {

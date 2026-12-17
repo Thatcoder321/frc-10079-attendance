@@ -52,6 +52,7 @@ import {
   formatTime,
   formatTimeHHMM,
   getLateSelfCheckOutAt,
+  getSelfCheckOutAfterCapAt,
   getMeetingDayConfig,
   getMeetingSessionState,
   getMeetingWindow,
@@ -90,6 +91,7 @@ interface MergedLogRow {
   status: AttendanceStatus;
   forceSignedOut: boolean;
   lateCheckOutAt: number | null;
+  actualCheckOutAfterCapAt: number | null;
   arrivedLate: boolean;
   enteredAt: number | null;
   leftAt: number | null;
@@ -317,6 +319,7 @@ export function AdminDashboardPage() {
       const baseMethod = r.imported ? 'Imported (Past)' : formatMethodLabel(r.method);
       const isForced = isUnacknowledgedForceSignOut(r);
       const lateCheckOutAt = getLateSelfCheckOutAt(r, schedule);
+      const actualCheckOutAfterCapAt = getSelfCheckOutAfterCapAt(r, schedule);
       const matchingNotice = absenceByMemberForSelectedDate.get(r.memberKey);
       const isLate = isAttendanceLate(r, matchingNotice);
       const notes = [baseMethod];
@@ -325,6 +328,8 @@ export function AdminDashboardPage() {
       }
       if (lateCheckOutAt) {
         notes.push(`Signed out late at ${formatTime(lateCheckOutAt)} (capped at ${endLabel})`);
+      } else if (actualCheckOutAfterCapAt) {
+        notes.push(`Signed out at ${formatTime(actualCheckOutAfterCapAt)} (capped at ${endLabel})`);
       }
       if (isLate) {
         notes.push(
@@ -342,6 +347,7 @@ export function AdminDashboardPage() {
         status: r.status,
         forceSignedOut: isForced,
         lateCheckOutAt,
+        actualCheckOutAfterCapAt,
         arrivedLate: isLate,
         enteredAt: r.enteredAt,
         leftAt: r.leftAt,
@@ -495,9 +501,13 @@ export function AdminDashboardPage() {
                   ? row.arrivedLate
                     ? `Late Out ${formatTime(row.lateCheckOutAt)} (Late)`
                     : `Late Out ${formatTime(row.lateCheckOutAt)}`
-                  : row.arrivedLate
-                    ? 'Left (Late)'
-                    : 'Left'
+                  : row.actualCheckOutAfterCapAt
+                    ? row.arrivedLate
+                      ? `Left (Out ${formatTime(row.actualCheckOutAfterCapAt)}, Late)`
+                      : `Left (Out ${formatTime(row.actualCheckOutAfterCapAt)})`
+                    : row.arrivedLate
+                      ? 'Left (Late)'
+                      : 'Left'
               : 'Absent',
           formatTime(row.enteredAt),
           formatTime(row.leftAt),
@@ -1546,6 +1556,11 @@ export function AdminDashboardPage() {
                         {!row.forceSignedOut && row.lateCheckOutAt && (
                           <span className="block font-body text-[11px] text-amber-800 dark:text-amber-300">
                             Clicked out {formatTime(row.lateCheckOutAt)}
+                          </span>
+                        )}
+                        {!row.forceSignedOut && !row.lateCheckOutAt && row.actualCheckOutAfterCapAt && (
+                          <span className="block font-body text-[11px] text-on-surface-variant">
+                            Clicked out {formatTime(row.actualCheckOutAfterCapAt)}
                           </span>
                         )}
                       </td>

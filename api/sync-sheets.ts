@@ -63,6 +63,9 @@ const COMPETITION_MIN_PERCENT = 50;
 const SUMMARY_COMPETITION_PERCENT_COL_INDEX = 7; // Column H
 const SHEET_GREEN_BG = { red: 0.718, green: 0.882, blue: 0.804 };
 const SHEET_WHITE_BG = { red: 1, green: 1, blue: 1 };
+// Keep in sync with LATE_CHECKOUT_*_THRESHOLD_MS in src/lib/dateUtils.ts.
+const LATE_CHECKOUT_RECORD_THRESHOLD_MS = 60_000;
+const LATE_CHECKOUT_FLAG_THRESHOLD_MS = 10 * 60_000;
 const PRE_WEBSITE_MINUTES_BY_MEMBER: Readonly<Record<string, number>> = {
   aaryan: 1114,
   abby: 1511,
@@ -363,14 +366,25 @@ function isUnacknowledgedForceSignOut(rec: ParsedAttendanceDoc): boolean {
   );
 }
 
-function isLateSelfCheckOut(rec: ParsedAttendanceDoc): boolean {
+function hasSelfCheckOutAfterCap(
+  rec: ParsedAttendanceDoc,
+  thresholdMs: number
+): boolean {
   return Boolean(
     rec.status === 'left' &&
       !rec.forceSignedOut &&
       rec.actualLeftAt !== null &&
       rec.leftAt !== null &&
-      rec.actualLeftAt >= rec.leftAt + 60_000
+      rec.actualLeftAt >= rec.leftAt + thresholdMs
   );
+}
+
+function isSelfCheckOutAfterCap(rec: ParsedAttendanceDoc): boolean {
+  return hasSelfCheckOutAfterCap(rec, LATE_CHECKOUT_RECORD_THRESHOLD_MS);
+}
+
+function isLateSelfCheckOut(rec: ParsedAttendanceDoc): boolean {
+  return hasSelfCheckOutAfterCap(rec, LATE_CHECKOUT_FLAG_THRESHOLD_MS);
 }
 
 function formatStatusLabel(rec: ParsedAttendanceDoc): string {
@@ -898,7 +912,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         rec.status === 'in'
           ? 'In Building'
           : rec.leftAt
-            ? isLateSelfCheckOut(rec)
+            ? isSelfCheckOutAfterCap(rec)
               ? `${formatClockTime(rec.leftAt, timeZone)} (actual ${formatClockTime(rec.actualLeftAt, timeZone)})`
               : formatClockTime(rec.leftAt, timeZone)
             : '—';
