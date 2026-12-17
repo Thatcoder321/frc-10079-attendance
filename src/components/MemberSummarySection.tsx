@@ -545,7 +545,7 @@ export function MemberSummarySection({
             </article>
           </div>
 
-          {/* Competition Eligibility (24 meetings Dec 1 – Feb 14, 50% minimum) */}
+          {/* Competition Eligibility (24 meetings Dec 1 – Feb 13, 50% minimum) */}
           {competitionEligibility ? (
             <CompetitionEligibilityCard
               eligibility={competitionEligibility}
@@ -555,7 +555,7 @@ export function MemberSummarySection({
             />
           ) : (
             <div className="bg-surface-canvas border border-outline rounded-md p-gutter-md font-body text-body-sm text-on-surface-variant">
-              Loading Dec 1 – Feb 14 competition attendance progress...
+              Loading Dec 1 – Feb 13 competition attendance progress...
             </div>
           )}
 

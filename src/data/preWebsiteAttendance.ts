@@ -9,7 +9,7 @@
  *
  * NOTE: `Past Meetings (Sept 10 – Nov 20)` in Firestore already counts these meetings.
  * Only timed minutes/sessions are added to member hour totals and averages so meeting
- * counts and Dec 1 – Feb 14 competition eligibility are never double-counted.
+ * counts and Dec 1 – Feb 13 competition eligibility are never double-counted.
  */
 
 export const PRE_WEBSITE_RANGE_LABEL = 'Sept 10 – Nov 12';

@@ -94,15 +94,15 @@ export function CompetitionEligibilityCard({
       remainingMeetingsCount > 0
         ? `${baseText} ${remainingMeetingsCount} ${
             remainingMeetingsCount === 1 ? 'meeting remains' : 'meetings remain'
-          } before Feb 14 (up to ${maxPossibleAttended}/${totalMeetings} · ${maxPossiblePercent}% possible).`
-        : `${baseText} The Dec 1 – Feb 14 window is complete.`;
+          } through Feb 13 (up to ${maxPossibleAttended}/${totalMeetings} · ${maxPossiblePercent}% possible).`
+        : `${baseText} The Dec 1 – Feb 13 window is complete.`;
   } else if (canStillMakeCut) {
     calloutStyle = 'bg-primary-container/60 border-primary/30 text-on-primary-container';
     calloutIcon = 'info';
     if (heldMeetingsCount === 0) {
       reassuranceText = isMemberView
-        ? `Your number is at 0% only because no Dec 1 – Feb 14 meetings have been logged yet. All ${remainingMeetingsCount} meetings are still ahead, and attending ${requiredMeetings} meets the ${requiredPercent}% competition minimum.`
-        : `Percentage is at 0% because no Dec 1 – Feb 14 meetings have been logged yet. All ${remainingMeetingsCount} meetings are still ahead, and ${requiredMeetings} are needed for the ${requiredPercent}% competition minimum.`;
+        ? `Your number is at 0% only because no Dec 1 – Feb 13 meetings have been logged yet. All ${remainingMeetingsCount} meetings are still ahead, and attending ${requiredMeetings} meets the ${requiredPercent}% competition minimum.`
+        : `Percentage is at 0% because no Dec 1 – Feb 13 meetings have been logged yet. All ${remainingMeetingsCount} meetings are still ahead, and ${requiredMeetings} are needed for the ${requiredPercent}% competition minimum.`;
     } else {
       const lowPrefix =
         seasonPercent < 35
@@ -114,7 +114,7 @@ export function CompetitionEligibilityCard({
             } won’t make the cut`;
       reassuranceText = `${lowPrefix}, since only ${heldMeetingsCount} of ${totalMeetings} meetings have happened so far. With ${remainingMeetingsCount} ${pluralMeetings(
         remainingMeetingsCount
-      )} still to come before Feb 14, attending ${meetingsNeededForCut} of the next ${remainingMeetingsCount} reaches the ${requiredPercent}% requirement (up to ${maxPossibleAttended}/${totalMeetings} · ${maxPossiblePercent}% possible).`;
+      )} still to come through Feb 13, attending ${meetingsNeededForCut} of the next ${remainingMeetingsCount} reaches the ${requiredPercent}% requirement (up to ${maxPossibleAttended}/${totalMeetings} · ${maxPossiblePercent}% possible).`;
     }
   } else {
     calloutStyle =
@@ -130,8 +130,8 @@ export function CompetitionEligibilityCard({
             excusedAbsenceCount > 0 ? progressSummary : `attended ${attendedCount} of ${totalMeetings} meetings (${seasonPercent}%)`
           }. With ${remainingMeetingsCount} ${pluralMeetings(
             remainingMeetingsCount
-          )} left before Feb 14, the maximum possible is ${maxPossibleAttended}/${totalMeetings} (${maxPossiblePercent}%), which is below the ${requiredMeetings}-meeting (${requiredPercent}%) requirement.`
-        : `The Dec 1 – Feb 14 window ended with ${progressSummary}, short of the ${requiredMeetings}-meeting (${requiredPercent}%) competition minimum.`;
+          )} left through Feb 13, the maximum possible is ${maxPossibleAttended}/${totalMeetings} (${maxPossiblePercent}%), which is below the ${requiredMeetings}-meeting (${requiredPercent}%) requirement.`
+        : `The Dec 1 – Feb 13 window ended with ${progressSummary}, short of the ${requiredMeetings}-meeting (${requiredPercent}%) competition minimum.`;
   }
 
   const containerClass =
@@ -155,7 +155,7 @@ export function CompetitionEligibilityCard({
               emoji_events
             </span>
             <h3 id={headingId} className="font-title text-title-md text-on-surface">
-              Competition Requirement · Dec 1 – Feb 14
+              Competition Requirement · Dec 1 – Feb 13
             </h3>
           </div>
           <p className="font-body text-body-sm text-on-surface-variant">
@@ -311,7 +311,7 @@ export function CompetitionEligibilityCard({
           <span className="font-body text-body-sm text-on-surface-variant">
             {remainingMeetingsCount > 0
               ? `Max possible: ${maxPossibleAttended}/${totalMeetings} (${maxPossiblePercent}%)`
-              : 'Window ended Feb 14'}
+              : 'Window ended Feb 13'}
           </span>
         </div>
       </div>

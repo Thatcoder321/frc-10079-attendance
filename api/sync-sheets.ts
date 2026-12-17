@@ -54,6 +54,15 @@ const PRE_WEBSITE_END_DATE = '2026-11-12';
 // Dates on or before Dec 7, 2026 predated the unacknowledged force sign-out rule.
 // Keep in sync with UNACKNOWLEDGED_FORCE_SIGNOUT_CUTOFF_DATE in src/lib/dateUtils.ts.
 const FORCE_SIGNOUT_FLAG_CUTOFF_DATE = '2026-12-07';
+// Competition eligibility window (Dec 1 – Feb 13, 24 meetings, 50% minimum).
+// Keep in sync with COMPETITION_WINDOW_* in src/lib/memberStats.ts.
+const COMPETITION_WINDOW_START = '2026-12-01';
+const COMPETITION_WINDOW_END = '2027-02-13';
+const COMPETITION_WINDOW_TOTAL_MEETINGS = 24;
+const COMPETITION_MIN_PERCENT = 50;
+const SUMMARY_COMPETITION_PERCENT_COL_INDEX = 7; // Column H
+const SHEET_GREEN_BG = { red: 0.718, green: 0.882, blue: 0.804 };
+const SHEET_WHITE_BG = { red: 1, green: 1, blue: 1 };
 const PRE_WEBSITE_MINUTES_BY_MEMBER: Readonly<Record<string, number>> = {
   aaryan: 1114,
   abby: 1511,
@@ -378,13 +387,67 @@ function formatStatusLabel(rec: ParsedAttendanceDoc): string {
   return rec.arrivedLate ? `${base} (Late)` : base;
 }
 
+interface SheetTabInfo {
+  sheetId: number;
+  rowCount: number;
+  columnCount: number;
+}
+
+interface ParsedAbsenceDoc {
+  date: string;
+  memberKey: string;
+  reportType: string;
+  reason: string;
+  createdAt: number;
+}
+
+export function getDateKeyInTimeZone(timeZone: string, now: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(now);
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (year && month && day) {
+      return `${year}-${month}-${day}`;
+    }
+  } catch {
+    // Fall back to UTC ISO date if timezone string is invalid
+  }
+  return now.toISOString().slice(0, 10);
+}
+
+export function isExcusedAbsenceReason(reason: string): boolean {
+  return /^excused\s*[:\-\u2014]\s*/i.test(reason.trim());
+}
+
+export function isInCompetitionWindow(dateKey: string, todayKey: string): boolean {
+  return Boolean(
+    dateKey &&
+      dateKey >= COMPETITION_WINDOW_START &&
+      dateKey <= COMPETITION_WINDOW_END &&
+      dateKey <= todayKey
+  );
+}
+
+export function computeCompetitionSeasonPercent(attendedCount: number): number {
+  return Math.min(
+    100,
+    Math.round((attendedCount / COMPETITION_WINDOW_TOTAL_MEETINGS) * 100)
+  );
+}
+
 async function ensureTabsExist(
   spreadsheetId: string,
   accessToken: string,
   tabTitles: string[]
-): Promise<void> {
+): Promise<Map<string, SheetTabInfo>> {
   const metaRes = await fetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties(sheetId,title)`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))`,
     {
       headers: { Authorization: `Bearer ${accessToken}` },
     }
@@ -395,14 +458,29 @@ async function ensureTabsExist(
   }
 
   const meta = (await metaRes.json()) as {
-    sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
+    sheets?: Array<{
+      properties?: {
+        sheetId?: number;
+        title?: string;
+        gridProperties?: { rowCount?: number; columnCount?: number };
+      };
+    }>;
   };
-  const existingTitles = new Set(
-    (meta.sheets ?? []).map((s) => s.properties?.title).filter((t): t is string => Boolean(t))
-  );
+  const tabInfoMap = new Map<string, SheetTabInfo>();
+  for (const sheet of meta.sheets ?? []) {
+    const title = sheet.properties?.title;
+    const sheetId = sheet.properties?.sheetId;
+    if (title && typeof sheetId === 'number') {
+      tabInfoMap.set(title, {
+        sheetId,
+        rowCount: sheet.properties?.gridProperties?.rowCount ?? 1000,
+        columnCount: sheet.properties?.gridProperties?.columnCount ?? 26,
+      });
+    }
+  }
 
-  const missing = tabTitles.filter((title) => !existingTitles.has(title));
-  if (missing.length === 0) return;
+  const missing = tabTitles.filter((title) => !tabInfoMap.has(title));
+  if (missing.length === 0) return tabInfoMap;
 
   const createRes = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
@@ -428,6 +506,107 @@ async function ensureTabsExist(
   if (!createRes.ok) {
     const detail = await createRes.text();
     throw new Error(`Unable to create Google Sheet tabs (${createRes.status}): ${detail}`);
+  }
+
+  const createData = (await createRes.json()) as {
+    replies?: Array<{
+      addSheet?: {
+        properties?: {
+          sheetId?: number;
+          title?: string;
+          gridProperties?: { rowCount?: number; columnCount?: number };
+        };
+      };
+    }>;
+  };
+  for (const reply of createData.replies ?? []) {
+    const props = reply.addSheet?.properties;
+    if (props?.title && typeof props.sheetId === 'number') {
+      tabInfoMap.set(props.title, {
+        sheetId: props.sheetId,
+        rowCount: props.gridProperties?.rowCount ?? 1000,
+        columnCount: props.gridProperties?.columnCount ?? 26,
+      });
+    }
+  }
+
+  return tabInfoMap;
+}
+
+async function applySummaryCompetitionFormatting(params: {
+  spreadsheetId: string;
+  accessToken: string;
+  summaryTab: SheetTabInfo;
+  rowStates: Array<{ meetsCut: boolean }>;
+}): Promise<void> {
+  const { spreadsheetId, accessToken, summaryTab, rowStates } = params;
+  const requests: unknown[] = [];
+
+  if (rowStates.length > 0) {
+    requests.push({
+      updateCells: {
+        range: {
+          sheetId: summaryTab.sheetId,
+          startRowIndex: 1,
+          endRowIndex: 1 + rowStates.length,
+          startColumnIndex: SUMMARY_COMPETITION_PERCENT_COL_INDEX,
+          endColumnIndex: SUMMARY_COMPETITION_PERCENT_COL_INDEX + 1,
+        },
+        rows: rowStates.map((row) => ({
+          values: [
+            {
+              userEnteredFormat: {
+                backgroundColor: row.meetsCut ? SHEET_GREEN_BG : SHEET_WHITE_BG,
+                numberFormat: { type: 'PERCENT', pattern: '0%' },
+              },
+            },
+          ],
+        })),
+        fields: 'userEnteredFormat(backgroundColor,numberFormat)',
+      },
+    });
+  }
+
+  if (
+    summaryTab.rowCount > 1 + rowStates.length &&
+    summaryTab.columnCount > SUMMARY_COMPETITION_PERCENT_COL_INDEX
+  ) {
+    requests.push({
+      repeatCell: {
+        range: {
+          sheetId: summaryTab.sheetId,
+          startRowIndex: 1 + rowStates.length,
+          endRowIndex: summaryTab.rowCount,
+          startColumnIndex: SUMMARY_COMPETITION_PERCENT_COL_INDEX,
+          endColumnIndex: SUMMARY_COMPETITION_PERCENT_COL_INDEX + 1,
+        },
+        cell: {
+          userEnteredFormat: {
+            backgroundColor: SHEET_WHITE_BG,
+          },
+        },
+        fields: 'userEnteredFormat.backgroundColor',
+      },
+    });
+  }
+
+  if (requests.length === 0) return;
+
+  const formatRes = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ requests }),
+    }
+  );
+
+  if (!formatRes.ok) {
+    const detail = await formatRes.text();
+    throw new Error(`Unable to format Google Sheet cells (${formatRes.status}): ${detail}`);
   }
 }
 
@@ -488,6 +667,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       fetchAllFirestoreCollection(projectId, 'absences'),
     ]);
 
+    const parsedAbsences: ParsedAbsenceDoc[] = [];
     const earliestAbsenceByKeyDate = new Map<string, number>();
     for (const doc of absenceDocs) {
       const fields = doc.fields ?? {};
@@ -495,6 +675,13 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       const memberKey = getStringField(fields, 'memberKey');
       if (!date || !memberKey) continue;
       const createdAt = getNumberField(fields, 'createdAt') ?? 0;
+      parsedAbsences.push({
+        date,
+        memberKey,
+        reportType: getStringField(fields, 'reportType'),
+        reason: getStringField(fields, 'reason'),
+        createdAt,
+      });
       const key = `${date}_${memberKey}`;
       const existing = earliestAbsenceByKeyDate.get(key);
       if (existing === undefined || createdAt < existing) {
@@ -572,10 +759,14 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       return (a.enteredAt ?? 0) - (b.enteredAt ?? 0);
     });
 
+    const todayKey = getDateKeyInTimeZone(timeZone);
+
     interface StudentStats {
       displayName: string;
       pastMeetingsCount: number;
       dates: Set<string>;
+      competitionOnSiteDates: Set<string>;
+      competitionExcusedDates: Set<string>;
       totalMinutes: number;
       hasTrackedDuration: boolean;
       lastDate: string;
@@ -588,12 +779,15 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         displayName: member.fullName || member.name,
         pastMeetingsCount: member.pastMeetingsCount,
         dates: new Set<string>(),
+        competitionOnSiteDates: new Set<string>(),
+        competitionExcusedDates: new Set<string>(),
         totalMinutes: priorMinutes,
         hasTrackedDuration: priorMinutes > 0,
         lastDate: '',
       });
     }
 
+    const windowTeamDateSet = new Set<string>();
     const runningTallyByRecordId = new Map<string, number>();
 
     for (const rec of chronological) {
@@ -604,6 +798,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
           displayName: rec.memberName,
           pastMeetingsCount: 0,
           dates: new Set<string>(),
+          competitionOnSiteDates: new Set<string>(),
+          competitionExcusedDates: new Set<string>(),
           totalMinutes: priorMinutes,
           hasTrackedDuration: priorMinutes > 0,
           lastDate: '',
@@ -613,6 +809,11 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
       stats.dates.add(rec.date);
       runningTallyByRecordId.set(rec.id, stats.pastMeetingsCount + stats.dates.size);
+
+      if (isInCompetitionWindow(rec.date, todayKey)) {
+        windowTeamDateSet.add(rec.date);
+        stats.competitionOnSiteDates.add(rec.date);
+      }
 
       const mins = computeDurationMinutes(rec);
       const coveredPreWebsite = priorMinutes > 0 && rec.date <= PRE_WEBSITE_END_DATE;
@@ -625,6 +826,19 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       }
     }
 
+    // Excused absences on held team meeting dates in Dec 1 – Feb 13 count toward the 24-meeting
+    // competition percentage (matching src/lib/memberStats.ts), never double-counted with attendance.
+    for (const absence of parsedAbsences) {
+      if (!isInCompetitionWindow(absence.date, todayKey)) continue;
+      if (absence.reportType === 'tardy') continue;
+      if (!isExcusedAbsenceReason(absence.reason)) continue;
+      if (!windowTeamDateSet.has(absence.date)) continue;
+      const stats = statsByMember.get(absence.memberKey);
+      if (stats && !stats.competitionOnSiteDates.has(absence.date)) {
+        stats.competitionExcusedDates.add(absence.date);
+      }
+    }
+
     const summaryHeader = [
       'Student Name',
       'Past Meetings (Sept 10 – Nov 20)',
@@ -633,19 +847,32 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       'Total Time Here',
       'Total Hours (Decimal)',
       'Last Meeting',
+      'Dec 1 – Feb 13 Attendance %',
     ];
 
-    const summaryBody = Array.from(statsByMember.values())
-      .sort((a, b) => a.displayName.localeCompare(b.displayName))
-      .map((s) => [
-        s.displayName,
-        s.pastMeetingsCount,
-        s.dates.size,
-        s.pastMeetingsCount + s.dates.size,
-        s.hasTrackedDuration ? formatMinutesLabel(s.totalMinutes) : s.dates.size > 0 ? '—' : '0m',
-        s.hasTrackedDuration ? Number((s.totalMinutes / 60).toFixed(2)) : 0,
-        s.lastDate || '—',
-      ]);
+    const sortedMemberStats = Array.from(statsByMember.values()).sort((a, b) =>
+      a.displayName.localeCompare(b.displayName)
+    );
+
+    const summaryCompetitionStates = sortedMemberStats.map((s) => {
+      const counted = s.competitionOnSiteDates.size + s.competitionExcusedDates.size;
+      const percent = computeCompetitionSeasonPercent(counted);
+      return {
+        percent,
+        meetsCut: percent >= COMPETITION_MIN_PERCENT,
+      };
+    });
+
+    const summaryBody = sortedMemberStats.map((s, idx) => [
+      s.displayName,
+      s.pastMeetingsCount,
+      s.dates.size,
+      s.pastMeetingsCount + s.dates.size,
+      s.hasTrackedDuration ? formatMinutesLabel(s.totalMinutes) : s.dates.size > 0 ? '—' : '0m',
+      s.hasTrackedDuration ? Number((s.totalMinutes / 60).toFixed(2)) : 0,
+      s.lastDate || '—',
+      `${summaryCompetitionStates[idx].percent}%`,
+    ]);
 
     const logHeader = [
       'Date',
@@ -688,7 +915,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       ];
     });
 
-    await ensureTabsExist(spreadsheetId, accessToken, [SUMMARY_TAB, LOG_TAB]);
+    const tabInfoMap = await ensureTabsExist(spreadsheetId, accessToken, [SUMMARY_TAB, LOG_TAB]);
 
     const clearRes = await fetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchClear`,
@@ -735,6 +962,16 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     if (!updateRes.ok) {
       const detail = await updateRes.text();
       throw new Error(`Unable to update Google Sheet values (${updateRes.status}): ${detail}`);
+    }
+
+    const summaryTab = tabInfoMap.get(SUMMARY_TAB);
+    if (summaryTab) {
+      await applySummaryCompetitionFormatting({
+        spreadsheetId,
+        accessToken,
+        summaryTab,
+        rowStates: summaryCompetitionStates,
+      });
     }
 
     const updatedAt = Date.now();

@@ -103,8 +103,9 @@ export interface MeetingTimelineEntry {
   absence: AbsenceRecord | null;
 }
 
+// Keep in sync with COMPETITION_WINDOW_* in api/sync-sheets.ts.
 export const COMPETITION_WINDOW_START = '2026-12-01';
-export const COMPETITION_WINDOW_END = '2027-02-14';
+export const COMPETITION_WINDOW_END = '2027-02-13';
 export const COMPETITION_WINDOW_TOTAL_MEETINGS = 24;
 export const COMPETITION_MIN_ATTENDANCE_RATE = 0.5;
 export const COMPETITION_REQUIRED_MEETINGS = Math.ceil(

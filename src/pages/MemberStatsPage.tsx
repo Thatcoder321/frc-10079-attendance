@@ -655,7 +655,7 @@ export function MemberStatsPage() {
             </section>
           )}
 
-          {/* Competition Eligibility (24 meetings Dec 1 – Feb 14, 50% minimum) */}
+          {/* Competition Eligibility (24 meetings Dec 1 – Feb 13, 50% minimum) */}
           {overview && (
             <CompetitionEligibilityCard
               eligibility={overview.competition}
